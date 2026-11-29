@@ -1,4 +1,5 @@
 import { officialUrl } from '../shared/catalog';
+import { STALE_RETENTION_MS } from '../shared/collector';
 import { type Provider, type Snapshot, type ErrorCode } from '../shared/contracts';
 interface Row {
  id: string; provider_type: string; label: string; source_mode: Provider['source']; config_json: string; next_allowed_fetch_ms: number;
@@ -16,17 +17,40 @@ export async function overview(db: D1Database): Promise<Provider[]> {
  const page=pages.find(x=>x.provider_id===r.id);const pageSnapshot:Snapshot|null=page?JSON.parse(page.snapshot_json):null;
  const usePage=!!pageSnapshot&&(!apiSnapshot||apiSnapshot.items[0]?.amount==null);
  const snapshot=usePage?{...pageSnapshot!,facts:{...(apiSnapshot?.facts??{}),...pageSnapshot!.facts},items:[...pageSnapshot!.items,...(apiSnapshot?.items.filter(i=>!pageSnapshot!.items.some(pageItem=>pageItem.id===i.id))??[])]}:apiSnapshot;
- return {id:r.id,accountLabel:config.accountLabel??'默认账户',usageUrl:config.usageUrl??officialUrl(r.provider_type,config.region??'cn'),type:r.provider_type,label:r.label,source:snapshot?.source??r.source_mode,region:JSON.parse(r.config_json).region??'cn',nextAllowedFetch:r.next_allowed_fetch_ms,
+ // A collector failure only matters while no newer snapshot has replaced it.
+ const collector=config.collector?{...config.collector,error:config.collector.error&&(!snapshot||config.collector.attemptAt>=snapshot.observedAt)?config.collector.error:null}:undefined;
+ return {...(collector?{collector}:{}),id:r.id,accountLabel:config.accountLabel??'默认账户',usageUrl:config.usageUrl??officialUrl(r.provider_type,config.region??'cn'),type:r.provider_type,label:r.label,source:snapshot?.source??r.source_mode,region:JSON.parse(r.config_json).region??'cn',nextAllowedFetch:r.next_allowed_fetch_ms,
  credentialSlots:slots.map(c=>c.slot),credential:{configured:slots.length>0,lastCheckAt:c?.last_check_at??null,lastCheckStatus:c?.last_check_status??'unverified',lastErrorCode:c?.last_error_code??null},
  snapshot};
  });
 }
 
-export function snapshotStatement(db: D1Database,id: string,s: Snapshot,now: number) {
+// Read carried windows in the upsert itself so a concurrent snapshot cannot be lost.
+// The complete list of window ids preserves the provider's order when a window is missing.
+const collectorSnapshotValues = `SELECT ?1,?2,(
+ SELECT json_group_array(json(item)) FROM (
+  SELECT CASE WHEN previous.value IS NOT NULL
+   AND json_extract(previous.value,'$.amount') IS NOT NULL
+   AND COALESCE(json_extract(previous.value,'$.state'),'stale')='stale'
+   AND COALESCE(json_extract(previous.value,'$.observedAt'),saved.observed_at)>=?10
+   AND (incoming.value IS NULL OR json_extract(incoming.value,'$.state')='unknown')
+  THEN json_set(previous.value,'$.state','stale','$.observedAt',COALESCE(json_extract(previous.value,'$.observedAt'),saved.observed_at))
+  ELSE incoming.value END AS item
+  FROM json_each(?9) AS window_id
+  LEFT JOIN json_each(?3) AS incoming ON json_extract(incoming.value,'$.id')=window_id.value
+  LEFT JOIN snapshots AS saved ON saved.provider_id=?1 AND saved.source='collector'
+  LEFT JOIN json_each(saved.items_json) AS previous ON json_extract(previous.value,'$.id')=window_id.value
+  ORDER BY window_id.key
+ ) WHERE item IS NOT NULL
+),?4,?5,?6,?7,?8 WHERE EXISTS(SELECT 1 FROM providers WHERE id=?1)`;
+
+export function snapshotStatement(db: D1Database,id: string,s: Snapshot,now: number,collectorWindowIds?: string[]) {
+ const values = [id,s.source,JSON.stringify(s.items),JSON.stringify(s.facts),s.fetchedAt,s.observedAt,s.staleAfter,now];
+ if (collectorWindowIds) values.push(JSON.stringify(collectorWindowIds),new Date(Date.parse(s.observedAt)-STALE_RETENTION_MS).toISOString());
  return db.prepare(`INSERT INTO snapshots(provider_id,source,items_json,facts_json,fetched_at,observed_at,stale_after,updated_at)
- VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(provider_id) DO UPDATE SET source=excluded.source,items_json=excluded.items_json,
+ ${collectorWindowIds?collectorSnapshotValues:'VALUES(?,?,?,?,?,?,?,?)'} ON CONFLICT(provider_id) DO UPDATE SET source=excluded.source,items_json=excluded.items_json,
  facts_json=excluded.facts_json,fetched_at=excluded.fetched_at,observed_at=excluded.observed_at,stale_after=excluded.stale_after,updated_at=excluded.updated_at
- WHERE excluded.observed_at>=snapshots.observed_at`).bind(id,s.source,JSON.stringify(s.items),JSON.stringify(s.facts),s.fetchedAt,s.observedAt,s.staleAfter,now);
+ WHERE excluded.observed_at>=snapshots.observed_at`).bind(...values);
 }
 export async function claimRefresh(db: D1Database,id: string,now: number): Promise<boolean> {
  const r=await db.prepare('UPDATE providers SET next_allowed_fetch_ms=? WHERE id=? AND next_allowed_fetch_ms<=?').bind(now+60000,id,now).run();

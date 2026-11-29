@@ -6,7 +6,7 @@ export type ReadState=typeof readStates[number];
 export interface Locator {id:string;name:string;label:string;css:string;valueRegex:string;unit:Unit;kind:'percent_remaining'|'percent_used'|'balance'|'credits'|'reset'}
 export interface SyncSource {id:string;providerId:string;label:string;accountLabel?:string;url:string;enabled:boolean;intervalMinutes:number;useDefaultInterval?:boolean;parser:`preset:${string}`|'taught';locators:Locator[]}
 export interface SyncStatus {sourceId:string;deviceId:string|null;status:ReadState;observedAt:string;lastSuccess:string|null}
-export interface Device {id:string;name:string;createdAt:number;lastSeen:number|null;revokedAt:number|null}
+export interface Device {id:string;name:string;createdAt:number;lastSeen:number|null;revokedAt:number|null;collector?:boolean}
 export const VALUE_REGEX='([+-]?\\d+(?:[.,]\\d+)?)';
 function text(v:unknown,max=120):string {if(typeof v!=='string'||!v.trim()||v.length>max||/[\x00-\x1f]/.test(v))throw new InputError();return v.trim()}
 export function parseSource(value:unknown):SyncSource {
@@ -47,7 +47,7 @@ export function syncAlerts(sources:SyncSource[],statuses:SyncStatus[],devices:De
  if(st&&st.status!=='ok')alerts.push({sourceId:s.id,providerId:s.providerId,state:st.status,url:s.url});
  if(!st?.lastSuccess||now-Date.parse(st.lastSuccess)>s.intervalMinutes*120000)alerts.push({sourceId:s.id,providerId:s.providerId,state:'sync_stale',url:s.url});
  }
- if(enabled.length){const interval=Math.min(...enabled.map(s=>s.intervalMinutes));if(!devices.some(d=>!d.revokedAt&&now-(d.lastSeen??d.createdAt)<=interval*120000))alerts.push({sourceId:null,providerId:null,state:'extension_offline'});}
+ if(enabled.length){const interval=Math.min(...enabled.map(s=>s.intervalMinutes));if(!devices.some(d=>!d.collector&&!d.revokedAt&&now-(d.lastSeen??d.createdAt)<=interval*120000))alerts.push({sourceId:null,providerId:null,state:'extension_offline'});}
  return alerts;
 }
 

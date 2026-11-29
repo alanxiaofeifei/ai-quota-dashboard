@@ -1,0 +1,19 @@
+{
+  "rateLimits": {
+    "limitId": "codex",
+    "primary": {"usedPercent": 25, "windowDurationMins": 300, "resetsAt": 1893456000},
+    "secondary": {"usedPercent": 59, "windowDurationMins": 10080, "resetsAt": 1893888000},
+    "credits": {"hasCredits": true, "unlimited": false, "balance": "12.50"},
+    "planType": "pro",
+    "rateLimitReachedType": null
+  },
+  "accountId": "SYNTHETIC-ACCOUNT-ID",
+  "rateLimitResetCredits": {
+    "availableCount": 2,
+    "credits": [
+      {"id": "SYNTHETIC-CREDIT-REDEEMED", "resetType": "codexRateLimits", "status": "redeemed", "title": "Synthetic used credit", "description": "SYNTHETIC-DESCRIPTION", "grantedAt": 1890000000, "expiresAt": 1894000000},
+      {"id": "SYNTHETIC-CREDIT-LATE", "resetType": "codexRateLimits", "status": "available", "title": "Synthetic late credit", "description": "SYNTHETIC-DESCRIPTION", "grantedAt": 1890000000, "expiresAt": 1896000000},
+      {"id": "SYNTHETIC-CREDIT-SOON", "resetType": "codexRateLimits", "status": "available", "title": "Synthetic soon credit", "description": null, "grantedAt": 1890000000, "expiresAt": 1893600000}
+    ]
+  }
+}

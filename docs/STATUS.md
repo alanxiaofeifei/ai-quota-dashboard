@@ -1,11 +1,40 @@
-# 当前检查点 · v1.2 已合并、部署并发布，待 Alan 真实登录验收
+# 当前检查点 · 采集器第一阶段（Codex + Antigravity）已在本地分支实现，待集成
+
+2026-11-29。[PR #17](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/17)，分支 `feat/collector-p1`。**本轮修复仅在本地提交，待集成。**
+
+## 本阶段完成
+
+- `collector/`：`--once` / `--loop` / `--print` / `--no-push` / `--pair` / `--is-running`，插件接口、版本化本机缓存、0600 令牌文件、退避与 429 处理、单实例锁、`run-loop.sh` / `ensure-running.sh`。见 [采集器说明](collector.md)。
+- Worker：`POST /api/ext/collect`；新目录类型 `antigravity`；Codex / Claude 归入现有类型的专用卡片；`GET /api/ext/summary` 增加 plan / windows / resetCredits。**没有新迁移**，`wrangler.jsonc` 未改。
+- 界面：采集器卡片多窗口、套餐、重置券行、72 小时「重置券即将过期」徽标与顶部「需要关注」；demo 增加两张合成卡片。
+- `collector/` 加入 source-manifest `functionalRoots` 与个人镜像同步。
+
+## 独立审查修复（2026-11-29）
+
+首轮审查修复覆盖配对令牌与地址绑定、缓存跨进程加锁、卡片上限与失败写入的并发条件、扩展旧读数 409、部分读数沿用旧值并标记过期、重置券截断前计数与「明细不全」、CLI 最小环境、日志错误码白名单、令牌 / 日志文件检查、状态目录锁文件、Retry-After 与失败观测时间、日期与停用窗口、公开仓中的部署标识。浏览器扩展只改了 409 处理，版本号未变，需重新打包发布后才到用户端。
+
+复审修复将部分窗口合并移入快照写入语句，保留并发提交的最新有效读数及原观测时间。重置券缺少过期时间时标为「待确认」。缓存写入 `version: 2`，兼容读取 v1。
+
+## 验证
+
+`npm ci`、`npm run typecheck`、`npm test`（含 `tests/collector/`）、`npm run build`、`npm run test:extension`、`npm run test:manifest`、`git diff --check` 通过；`scripts/smoke-browser.mjs` 对本地 demo 通过。本机以不推送配置运行过一次真实 `codex` / `agy` 读取（只核对结构，数值未入库）。未验证：对真实看板的推送、Antigravity 多账户、cron 保活长时间运行。
+
+## 下一步
+
+1. 集成者：审阅分支 → 推送 / PR / CI → 部署 Worker（无需迁移）→ 在采集机 `--once` 验证卡片 → 配置 cron 运行 `ensure-running.sh`。
+2. 第二阶段：`providers/claude.mjs`、Antigravity 多账户实测；第三阶段：读取 `latest.json` 的 `quota` CLI。
+3. 下方 v1.2 的真实登录验收仍然待办。
+
+---
+
+# 此前检查点 · v1.2 已合并、部署并发布，待 Alan 真实登录验收
 
 2026-11-21（Asia/Bangkok）。入口：[总单 #13](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/13)。#5–#11 由 [PR #14](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/14) 关闭（合并提交 `b58a28d`，CI 通过；模型选择见 PR 评论）。[#12](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/12) 只有 [托盘设计](tray-plan.md)，未实现。
 
-- 个人仓已用 `sync-personal.mjs` 同步（功能源码指纹 `2277e0b3…`）。D1 已应用 `0003_extension_accounts.sql`，应用前已备份。Worker `alanpersonal-quota` 版本 `9d4930a4-3142-417a-8efa-df9b58504d57` 已部署到 https://quota.alanzhu.dev。
+- 个人仓已用 `sync-personal.mjs` 同步（功能源码指纹 `2277e0b3…`）。D1 已应用 `0003_extension_accounts.sql`，应用前已备份。个人实例 Worker 已部署（实例名称、版本号和域名只记录在私有镜像仓的 `docs/PERSONAL.md`，不写入本公开仓）。
 - 线上检查：未登录访问 `/`、`/api/overview`、`/?pair=1` 会 302 到 Access 登录页；`/api/ext/summary`、`/api/ext/hello` 不带设备令牌返回 401。D1 数据行数和部署前一致。
 - 扩展：[Release v1.2.0](https://github.com/alanxiaofeifei/ai-quota-dashboard/releases/tag/v1.2.0)，ZIP SHA-256 `b691919dffe2848aa3e9c4be4732a1198beab96396cc6d0a0720d7bf506985ae`。
-- 待验收：各家真实登录页面的 DOM 和数值、两个 Google 账号，以及 OpenRouter 是否改用 Management Key 或页面预设，都要等 Alan 实测。生产数据显示：OpenRouter 目前只存了普通 Key；GLM 和 Gemini 的旧来源是关闭状态、也没有教过读取位置。v1.2 的预设需要 Alan 在扩展里重新添加或启用来源，并授权访问对应网站。
+- 待验收：在官方登录页面核对预设读取的字段与数值，验证多账户绑定，以及可用的 API 和页面来源。测试前在扩展中添加或启用待测来源，并授权相关网站。
 
 ## 下一步
 1. Alan 按 `docs/extension-guide.zh.md` 安装 v1.2.0、配对，再在各官方页点「一键获取当前页数据」，反馈结果。
@@ -33,10 +62,10 @@ source-manifest 本地验证显式使用 `--worktree`，默认发布模式继续
 
 ## 待 Alan / 集成者验收
 
-- 已完成提交与合并（`b58a28d`）、个人实例部署和扩展发布。[PR #14](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/14) · [个人实例](https://quota.alanzhu.dev) · [Release v1.2.0](https://github.com/alanxiaofeifei/ai-quota-dashboard/releases/tag/v1.2.0)
-- 待 Alan 按[中文教程](extension-guide.zh.md)安装 v1.2.0 并配对，在各服务商的真实官方登录页实测预设、读数及两个 Google 账号的绑定。[验收 #13](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/13)
+- 已完成提交与合并（`b58a28d`）、个人实例部署和扩展发布。[PR #14](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/14) · [Release v1.2.0](https://github.com/alanxiaofeifei/ai-quota-dashboard/releases/tag/v1.2.0)
+- 按[中文教程](extension-guide.zh.md)安装 v1.2.0 并配对，在各服务商的真实官方登录页实测预设、读数及 Google 多账户绑定。[验收 #13](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/13)
   - 核对 OpenRouter、GLM、Coding Plan、ChatGPT/Codex、Claude、AI Studio、DeepSeek、Kimi、xAI、火山、阿里云 / 百炼及 SiliconFlow 的标签与布局。合成夹具只验证明确标签和数值契约。
-  - 核对两个 Google 账号的 URL 序号、标签及实际登录账号。其他平台共享相同 URL 的不同账号可使用独立 Chrome 配置文件，或关闭自动读取、逐账号手动获取。若要分别保留 ChatGPT 和 Codex 的读数，使用两张绑定各自来源的卡片。预计重置时间到达后仍需重新确认。
+  - 核对 Google 多账户的 URL 序号、标签及登录账号。其他平台共享相同 URL 的不同账号可使用独立 Chrome 配置文件，或关闭自动读取、逐账号手动获取。若要分别保留 ChatGPT 和 Codex 的读数，使用两张绑定各自来源的卡片。预计重置时间到达后仍需重新确认。
 - 根据实测反馈修预设，再做 [#12 托盘伴侣](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/12)。
 
 ## 模型与上下文记录

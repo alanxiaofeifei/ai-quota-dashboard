@@ -5,7 +5,7 @@ const get=()=>chrome.storage.local.get(['pairing','sources','last','failures','o
 export async function dashboard(path,body){
  const {pairing}=await get();if(!pairing)throw Error('请先配对 / Pair first');
  const response=await fetch(`${pairing.url}/api/ext/${path}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${pairing.token}`,...(body!==undefined?{'Content-Type':'application/json'}:{})},body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',redirect:'error',cache:'no-store'});
- if(!response.ok)throw Error(response.status===401?'设备已撤销或配对无效 / Pair again':`同步失败 / Sync failed (${response.status})`);
+ if(!response.ok)throw Object.assign(Error(response.status===401?'设备已撤销或配对无效 / Pair again':`同步失败 / Sync failed (${response.status})`),{status:response.status});
  return response.json();
 }
 async function configure(){
@@ -53,16 +53,17 @@ export async function readSource(source,activeTab,blockedStatus){
  finally{if(owned&&tab?.id)await chrome.tabs.remove(tab.id).catch(()=>{});if(ownedWindow)await chrome.windows.remove(ownedWindow).catch(()=>{})}
  await updateLocal('last',last=>{last[source.id]=Date.now()});
  const payload={sourceId:source.id,providerId:source.providerId,items:status==='ok'?items:[],observed_at,status};
- let uploaded=false;
- try{await dashboard('ingest',payload);uploaded=true}catch{status='network'}
- await updateLocal('outbox',outbox=>{if(uploaded)delete outbox[source.id];else outbox[source.id]={...payload,status:'network',items:[]}});
+ // 409: the dashboard already has something newer. Not a network failure, and never replayed.
+ let uploaded=false,superseded=false;
+ try{await dashboard('ingest',payload);uploaded=true}catch(error){if(error.status===409)superseded=true;else status='network'}
+ await updateLocal('outbox',outbox=>{if(uploaded||superseded)delete outbox[source.id];else outbox[source.id]={...payload,status:'network',items:[]}});
  await reportFailure(source,status);
- const result={sourceId:source.id,providerId:source.providerId,label:source.label,accountLabel:source.accountLabel??'默认账户',status,items:status==='ok'?items:[]};
+ const result={sourceId:source.id,providerId:source.providerId,label:source.label,accountLabel:source.accountLabel??'默认账户',status:superseded&&status==='ok'?'older':status,items:status==='ok'&&!superseded?items:[]};
  await updateLocal('progress',progress=>{progress[source.id]=result});return result;
 }
 let running=false;
 export async function tick(force=false){if(running)throw Error('同步正在进行，请稍候');running=true;try{
- const sources=await configure();await dashboard('heartbeat',{});const {outbox={}}=await get();for(const [id,payload] of Object.entries(outbox)){try{await dashboard('ingest',payload);delete outbox[id]}catch{}}await chrome.storage.local.set({outbox});
+ const sources=await configure();await dashboard('heartbeat',{});const {outbox={}}=await get();for(const [id,payload] of Object.entries(outbox)){try{await dashboard('ingest',payload);delete outbox[id]}catch(error){if(error.status===409)delete outbox[id]}}await chrome.storage.local.set({outbox});
  const {last={}}=await get();const selected=force?sources.filter(s=>s.enabled):dueSources(sources,last);if(force)await chrome.storage.local.set({progress:Object.fromEntries(selected.map(s=>[s.id,{sourceId:s.id,label:s.label,accountLabel:s.accountLabel??'默认账户',status:'pending'}]))});
  const results=Array(selected.length);let next=0;
  await Promise.all(Array.from({length:Math.min(3,selected.length)},async()=>{while(next<selected.length){const index=next++,s=selected[index];await updateLocal('progress',progress=>{progress[s.id]={sourceId:s.id,label:s.label,accountLabel:s.accountLabel??'默认账户',status:'reading'}});const ambiguous=sources.some(other=>other.enabled&&other.providerId!==s.providerId&&samePage(other.url,s.url));results[index]=await readSource(s,undefined,ambiguous?'account_mismatch':undefined)}}));

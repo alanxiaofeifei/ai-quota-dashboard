@@ -4,6 +4,8 @@ import { cardState, isStale, type Provider, type QuotaItem } from '../../shared/
 import { zh } from '../../shared/locales/zh-CN';
 import { en } from '../../shared/locales/en';
 import { syncAlerts } from '../../shared/extension';
+import { resetCreditView } from '../../shared/collector';
+import { CollectorWindows, ResetCreditsRow } from './CollectorCard';
 import { SyncDialog,type SyncConfig } from './SyncDialog';
 import { api, ApiError } from './api';
 import { amount, duration, timestamp } from './format';
@@ -34,7 +36,10 @@ export function App() {
   if(data?.mode==='demo'){setNotice('demo_read_only');return}
   setBusy(true);setError('');try{const result=await api<{providers:Provider[]}>('/api/refresh',id?{id}:{});setData(d=>d?{...d,providers:result.providers}:d)}catch(e){setError(e instanceof ApiError?e.code:'internal_error')}finally{setBusy(false)}
  }
- const providers=data?.providers??[];const needsAttention=(p:Provider)=>cardState(p,now)!=='healthy'||alerts.some(a=>a.providerId===p.id||a.state==='extension_offline'&&sync.sources.some(s=>s.enabled&&s.providerId===p.id));const attention=providers.filter(needsAttention).length;
+ const providers=data?.providers??[];
+ const creditView=(p:Provider)=>p.snapshot?.source==='collector'&&p.snapshot.facts.resetCredits?resetCreditView(p.snapshot.facts.resetCredits,now):null;
+ const expiring=providers.filter(p=>creditView(p)?.expiringSoon);
+ const needsAttention=(p:Provider)=>cardState(p,now)!=='healthy'||!!creditView(p)?.expiringSoon||alerts.some(a=>a.providerId===p.id||a.state==='extension_offline'&&sync.sources.some(s=>s.enabled&&s.providerId===p.id));const attention=providers.filter(needsAttention).length;
  const filtered=providers.slice().sort((a,b)=>a.type.localeCompare(b.type)||(a.accountLabel??'默认账户').localeCompare(b.accountLabel??'默认账户')).filter(p=>filter==='all'||filter==='attention'&&needsAttention(p)||filter==='api'&&preset(p.type).mode==='api'||filter==='subscription'&&preset(p.type).mode==='manual');
  const apiCount=providers.filter(p=>preset(p.type).mode==='api').length;
  return <div className="shell">
@@ -44,6 +49,7 @@ export function App() {
   <main><section className="intro"><div><p className="eyebrow">{text.eyebrow} <span>/ 01</span></p><h1>{text.headline}</h1><p className="subtitle">{text.subtitle}</p></div><div className="intro-actions"><button className="secondary" disabled={busy} onClick={()=>void refresh()}><span className={busy?'spin':''}>↻</span> {text.refresh}</button><button className="secondary" onClick={()=>setSyncOpen(true)}>{text.connectExtension}</button><button className="primary" onClick={()=>setModal({kind:'add'})}>＋ {text.add}</button></div></section>
    {data?.mode==='demo'&&<aside className="demo-banner"><span className="badge">DEMO</span><p>{text.demoNote}</p><span className="demo-spark">✧</span></aside>}
    {alerts.length>0&&<aside className="alert" role="alert"><strong>{text.syncAttention}</strong>{alerts.map((a,i)=><p key={i}>{sync.sources.find(s=>s.id===a.sourceId)?.label} · {t(a.state)} {a.url&&<a href={a.url} target="_blank" rel="noopener noreferrer">{a.state==='login_required'?text.relogin:text.reteach} ↗</a>}</p>)}<button onClick={()=>setSyncOpen(true)}>{text.connectExtension}</button></aside>}
+   {expiring.length>0&&<aside className="notice expiring" aria-label={text.attentionList}><strong>{text.attentionList} · {text.expiringSoon}</strong>{expiring.map(p=>{const view=creditView(p)!;return <p key={p.id}>{p.label} · {p.accountLabel??'默认账户'}：{text.nearestExpiry} <time dateTime={view.nextExpiresAt!}>{timestamp(view.nextExpiresAt!,locale)}</time>（{duration(Date.parse(view.nextExpiresAt!)-now)}）</p>})}</aside>}
    <section className="summary"><div><span className="summary-dot"/><strong>{attention}</strong> {text.need}<span className="divider">/</span>{providers.length} {text.providers}</div><span>{apiCount} {text.apiCount} <span className="divider">·</span> {providers.length-apiCount} {text.subCount}</span></section>
    <nav className="filters" aria-label={text.title}>{['all','attention','api','subscription'].map(f=><button key={f} aria-pressed={filter===f} className={filter===f?'selected':''} onClick={()=>setFilter(f)}>{t(f)}<span>{f==='all'?providers.length:f==='attention'?attention:f==='api'?apiCount:providers.length-apiCount}</span></button>)}</nav>
    {error&&<div className="alert" role="alert">{t(error)} <button onClick={()=>{setError('');void load().catch(()=>setError('internal_error'))}}>{text.retry}</button></div>}
@@ -51,22 +57,27 @@ export function App() {
    {!data&&!error&&<p className="empty">{text.loading}</p>}
    {data&&!filtered.length&&<p className="empty">{providers.length?text.noResults:text.empty}</p>}
    <section className="grid" aria-label={text.title}>{filtered.map(p=>{
-    const state=cardState(p,now),spec=preset(p.type),items=p.snapshot?.items??[],first=items[0];const cardAlerts=alerts.filter(a=>a.providerId===p.id||a.state==='extension_offline'&&sync.sources.some(s=>s.enabled&&s.providerId===p.id));
+    const state=cardState(p,now),spec=preset(p.type),items=p.snapshot?.items??[],first=items[0],collected=p.snapshot?.source==='collector',credits=creditView(p);const cardAlerts=alerts.filter(a=>a.providerId===p.id||a.state==='extension_offline'&&sync.sources.some(s=>s.enabled&&s.providerId===p.id));
     const observed=p.snapshot?Date.parse(p.snapshot.observedAt):null;
     const age=observed===null?text.unknown:now-observed<60000?text.now:`${duration(now-observed)} ${text.age}`;
-    return <article key={p.id} className={`card ${state}`}><div className="card-heading"><div className={`provider-icon provider-${p.type}`}>{p.type==='chatgpt'?'◎':p.type==='claude'?'✳':p.type==='gemini'?'✦':p.label.charAt(0)}</div><div className="provider-heading"><h2>{p.label}</h2><small>{p.accountLabel??'默认账户'}</small><p>{spec.mode==='api'?'API':text.subscription}{spec.regions?` · ${p.region.toUpperCase()}`:''}</p></div><span className="source-badge">{p.source==='api'?'API':t(p.source)}</span></div>
+    return <article key={p.id} className={`card ${state}`}><div className="card-heading"><div className={`provider-icon provider-${p.type}`}>{p.type==='chatgpt'?'◎':p.type==='claude'?'✳':p.type==='gemini'?'✦':p.type==='antigravity'?'▲':p.label.charAt(0)}</div><div className="provider-heading"><h2>{p.label}</h2><small>{p.accountLabel??'默认账户'}</small><p>{spec.mode==='api'?'API':text.subscription}{spec.regions?` · ${p.region.toUpperCase()}`:''}</p></div><span className="source-badge">{p.source==='api'?'API':t(p.source)}</span></div>
+     {collected&&(p.snapshot?.facts.plan||credits?.expiringSoon)&&<div className="card-tags">{p.snapshot?.facts.plan&&<span className="plan-tag">{text.plan} · {p.snapshot.facts.plan}</span>}{credits?.expiringSoon&&<span className="expiry-badge">{text.expiringSoon}</span>}</div>}
      <div className="state-line"><span className="state-dot"/>{t(state)}<span className="age" title={p.snapshot?`${timestamp(p.snapshot.observedAt,locale)} / ${timestamp(p.snapshot.observedAt,locale,Intl.DateTimeFormat().resolvedOptions().timeZone)}`:''}>{age}</span></div>
-     <div className="main-metric"><strong>{p.type==='openrouter'&&(!first||first.amount===null)?text.accountUnavailable:first?amount(first,locale):'—'}</strong><span>{first&&first.amount!==null?(first.unit==='percent'?text.remaining:first.unit):text.unknown}</span></div>
+     {collected?<CollectorWindows items={items} locale={locale} now={now}/>:<><div className="main-metric"><strong>{p.type==='openrouter'&&(!first||first.amount===null)?text.accountUnavailable:first?amount(first,locale):'—'}</strong><span>{first&&first.amount!==null?(first.unit==='percent'?text.remaining:first.unit):text.unknown}</span></div>
      {p.type==='openrouter'&&(!first||first.amount===null)&&<p className="help">{text.addManagement} <a href="https://openrouter.ai/settings/management-keys" target="_blank" rel="noopener noreferrer">Management Key ↗</a></p>}
+     </>}
+     {collected&&credits&&<ResetCreditsRow view={credits} locale={locale} now={now}/>}
+     {p.collector?.error&&<p className="card-error">{text.collectorFailed}：{t(p.collector.error)}{p.snapshot?` · ${text.keptLast}`:''}</p>}
      {sync.sources.some(s=>s.providerId===p.id)&&!sync.sources.some(s=>s.providerId===p.id&&s.enabled)&&<p className="card-error">{locale==='en'?'Automatic sources are disabled':'未启用：请在扩展设置中启用来源'}</p>}{cardAlerts.map((a,i)=><p className="card-error" key={i}>{t(a.state)}</p>)}
-     <p className="metric-label">{first?t(first.label):text.notConfigured}</p>
+     {!collected&&<><p className="metric-label">{first?t(first.label):text.notConfigured}</p>
      {first?.unit==='percent'&&first.amount!==null&&<div className="progress" role="progressbar" aria-label={t(first.label)} aria-valuenow={Number(first.amount)} aria-valuemin={0} aria-valuemax={100}><span style={{width:`${Number(first.amount)}%`}}/></div>}
      <div className="details">{items.slice(1).map(i=><div key={i.id}><span>{t(i.label)}</span><strong>{p.type==='openrouter'&&p.snapshot?.facts.keyUnlimited&&['limit','key_remaining'].includes(i.id)?text.unlimited:amount(i,locale)}{['percent','USD','CNY'].includes(i.unit)?'':` ${i.unit}`}</strong>{i.resetAt&&<small title={timestamp(i.resetAt,locale)}>{now>=Date.parse(i.resetAt)?text.resetDue:`${text.reset} · ${duration(Date.parse(i.resetAt)-now)}`}</small>}</div>)}
       {p.snapshot?.facts.available!=null&&<div><span>{p.snapshot.facts.available?text.available:text.unavailable}</span></div>}
       {p.snapshot?.facts.freeTier!=null&&<div><span>{text.freeTier}</span><strong>{p.snapshot.facts.freeTier?'✓':'—'}</strong></div>}
       {p.snapshot?.facts.limitReset&&<div><span>{text.recurrence}</span><strong>{t(p.snapshot.facts.limitReset)}</strong></div>}
      </div>
-     <div className={`reset-line ${state==='reset_due'?'due':''}`}>{first?.resetAt?<><span>◷</span> {now>=Date.parse(first.resetAt)?text.resetDue:`${text.reset} · ${duration(Date.parse(first.resetAt)-now)}`}<time title={timestamp(first.resetAt,locale,Intl.DateTimeFormat().resolvedOptions().timeZone)}>{timestamp(first.resetAt,locale)}</time></>:<span className="muted">{text.noReset}</span>}</div>
+     </>}
+     <div className={`reset-line ${state==='reset_due'?'due':''}`}>{collected?<span className="muted">{state==='reset_due'?text.resetDue:''}</span>:<>{first?.resetAt?<><span>◷</span> {now>=Date.parse(first.resetAt)?text.resetDue:`${text.reset} · ${duration(Date.parse(first.resetAt)-now)}`}<time title={timestamp(first.resetAt,locale,Intl.DateTimeFormat().resolvedOptions().timeZone)}>{timestamp(first.resetAt,locale)}</time></>:<span className="muted">{text.noReset}</span>}</>}</div>
      {p.credential.lastErrorCode&&<p className="card-error">{t(p.credential.lastErrorCode)}</p>}
      <div className="card-actions"><button onClick={()=>setModal({kind:'account',provider:p})}>{locale==='en'?'Account label':'账户标签'}</button>{spec.mode==='api'?<><button disabled={busy||(data?.mode!=='demo'&&p.nextAllowedFetch>now)} onClick={()=>void refresh(p.id)}>{data?.mode!=='demo'&&p.nextAllowedFetch>now?`${text.cooldown} ${duration(p.nextAllowedFetch-now)}`:`↻ ${text.refresh}`}</button><button onClick={()=>setModal({kind:'key',provider:p})}>{text.manage}</button></>:<button onClick={()=>setModal({kind:'manual',provider:p})}>{text.update} <span>↗</span></button>}<a href={p.usageUrl??officialUrl(p.type,p.region)} target="_blank" rel="noopener noreferrer" aria-label={`${p.label} ${text.official}`}>{text.official} ↗</a>{spec.extraUsageUrl&&<a href={spec.extraUsageUrl} target="_blank" rel="noopener noreferrer">{p.type==='glm'?'Coding Plan':p.type==='chatgpt'?'Codex':'API'} ↗</a>}</div>
     </article>

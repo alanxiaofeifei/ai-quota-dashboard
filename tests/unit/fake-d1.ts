@@ -17,10 +17,13 @@ export function database(migrate=true): D1Database {
    async raw<T>():Promise<T[]> {return statement().all(...values).map(Object.values) as T[]}
   } as D1PreparedStatement;
  };
+ // D1 runs write transactions one at a time; concurrent batches queue here.
+ let writes: Promise<unknown>=Promise.resolve();
+ const transaction=async<T>(statements:D1PreparedStatement[]):Promise<D1Result<T>[]>=>{sqlite.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run<T>());sqlite.exec('COMMIT');return results}catch(e){sqlite.exec('ROLLBACK');throw e}};
  const runMetadata=()=>({success:true as const,meta:{changes:0,last_row_id:0,duration:0,rows_read:0,rows_written:0,size_after:0,changed_db:false}});
  return {
   prepare:make,
-  async batch<T>(statements:D1PreparedStatement[]):Promise<D1Result<T>[]> {sqlite.exec('BEGIN');try{const results=[];for(const s of statements)results.push(await s.run<T>());sqlite.exec('COMMIT');return results}catch(e){sqlite.exec('ROLLBACK');throw e}},
+  batch<T>(statements:D1PreparedStatement[]):Promise<D1Result<T>[]> {const result=writes.then(()=>transaction<T>(statements));writes=result.catch(()=>{});return result},
   async exec(sql:string){sqlite.exec(sql);return {count:1,duration:0}}
  } as D1Database;
 }

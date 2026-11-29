@@ -32,11 +32,11 @@ Google `authuser=N` 与 `/u/N/` 是匹配依据；相同账户的两种 URL 写�
 
 Cloudflare Access 只为 `<域名>/api/ext/*` 配置 Bypass，其余 HTML、静态资源和普通 `/api/*` 保持保护。`AUTH_MODE=access` 且所有 Access 配置完整才开放扩展入口；demo 不允许配对或设备写入。设备码只创建时返回一次，D1 只存随机设备令牌的 SHA-256 哈希；令牌只保存在 chrome.storage.local，不同步。撤销后立即失效。
 
-扩展接口：`POST /api/ext/hello`、`GET /api/ext/config`、`GET /api/ext/summary`、`POST /api/ext/config`、`POST /api/ext/ingest`、`POST /api/ext/heartbeat`（`/status` 同义）。每次设备 Bearer 鉴权；设备每分钟最多 120 请求；JSON 最多 32 KiB。CORS 仅合法 chrome-extension origin，无 credentials；请求 omit 浏览器凭证、redirect:error。设备令牌不能访问普通 API，Access JWT 不能替代设备令牌。
+扩展接口：`POST /api/ext/hello`、`GET /api/ext/config`、`GET /api/ext/summary`、`POST /api/ext/config`、`POST /api/ext/ingest`、`POST /api/ext/heartbeat`（`/status` 同义）、`POST /api/ext/collect`（无头采集器）。每次设备 Bearer 鉴权；设备每分钟最多 120 请求；JSON 最多 32 KiB。CORS 仅合法 chrome-extension origin，无 credentials；请求 omit 浏览器凭证、redirect:error。设备令牌不能访问普通 API，Access JWT 不能替代设备令牌。
 
 `POST config` 继续支持 `{sources,defaultIntervalMinutes}`，另支持 `{addPage:{url,accountLabel}}` 创建已知官方页来源及所需卡片，不允许传供应商密钥。卡片账户改名使用所有者 `POST /api/providers/:id/account`。没有新增顶层源码路径，source-manifest 原有白名单覆盖本次文件；发布模式仍需干净工作树，本地未提交验证必须显式 `--worktree`。
 
-Summary 仅投影 `id/name/providerType/accountLabel/usageUrl/primary {value,unit}/reset_at/last_sync_at/status/source/reason`，不返回凭据、设备记录或定位器；只读已保存快照，不请求供应商。reason 包括 permission_required、login_required、layout_changed、timeout、no_data、account_mismatch、disabled、not_synced、management_key_required、network。OpenRouter 没有主余额时始终说明 Management Key 要求及页面后备路径。
+Summary 仅投影 `id/name/providerType/accountLabel/usageUrl/primary {value,unit}/reset_at/last_sync_at/status/source/reason`，不返回凭据、设备记录或定位器；只读已保存快照，不请求供应商。采集器卡片另外返回 `plan`、`windows`（`id/label/remainingPercent/resetsAt/state/needsConfirmation`）和 `resetCredits`（`availableCount/nextExpiresAt/expiringSoon/credits[{title,status,grantedAt,expiresAt}]`，已过期的券已剔除），不含券 id 或令牌。本次读不到而沿用旧值的窗口 `state` 为 `stale` 并带 `observedAt`；部分券没有过期依据时 `resetCredits.incomplete` 为 `true`。`ingest` 对采集器卡片提交早于现有快照的读数返回 409 `older_observation`，扩展不记为成功、也不重发；采集器写入端点见 [采集器说明](collector.md)。reason 包括 permission_required、login_required、layout_changed、timeout、no_data、account_mismatch、disabled、not_synced、management_key_required、network。OpenRouter 没有主余额时始终说明 Management Key 要求及页面后备路径。
 
 Ingest 顶层仍仅接受 `sourceId/providerId/items/observed_at/status`；item 仅 `id/amount/unit/resetAt`。拒绝未知字段、来源不匹配、未启用、未许可的指标 / 单位、未来或倒序观测；失败 items 必须为空。账户由来源绑定，设备不能在 ingest 任意指定另一账户标签。错误原因和最后成功时间独立保存，预计重置到时只提示重新确认。
 

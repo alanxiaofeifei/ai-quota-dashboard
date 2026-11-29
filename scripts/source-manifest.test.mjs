@@ -176,7 +176,7 @@ test('path classification covers build inputs and excludes runtime/private data'
 });
 
 test('Workers source and migrations are managed; legacy and personal config excluded',()=>{
- for(const p of ['server/auth.ts','migrations/0001_init.sql','shared/catalog.ts','worker/index.ts'])assert.equal(isFunctionalPath(p),true);
+ for(const p of ['server/auth.ts','migrations/0001_init.sql','shared/catalog.ts','worker/index.ts','collector/collect.mjs','collector/providers/codex.mjs','collector/run-loop.sh'])assert.equal(isFunctionalPath(p),true);
  for(const p of ['legacy/rust-prototype/src/main.rs','wrangler.personal.jsonc','worker-configuration.d.ts'])assert.equal(isFunctionalPath(p),false);
 });
 

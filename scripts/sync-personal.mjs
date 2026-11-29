@@ -16,7 +16,7 @@ async function files(root,relative='') {
  for(const e of await readdir(path.join(root,relative),{withFileTypes:true})) {
   if(skipped.has(e.name) || e.name.startsWith('.env') || e.name.startsWith('.dev.vars')) continue;
   const p=relative?`${relative}/${e.name}`:e.name;
-  if(e.isSymbolicLink()) {if(managed(p)||e.isDirectory()||['server','web','shared','scripts','docs','worker','migrations','.github','tests'].includes(p))throw new Error('Managed symlinks are not allowed');continue}
+  if(e.isSymbolicLink()) {if(managed(p)||e.isDirectory()||['server','web','shared','scripts','docs','worker','migrations','.github','tests','collector'].includes(p))throw new Error('Managed symlinks are not allowed');continue}
   if(e.isDirectory()) output.push(...await files(root,p));
   else if(e.isFile() && managed(p)) output.push(p);
  }

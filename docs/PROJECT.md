@@ -19,3 +19,7 @@
 Phase 2：密码登录、组织管理员账单接口、AK/SK 云账户签名接口、可选 Worker 单定时器。Phase 1.1 已加入独立设备鉴权的扩展同步；其余仍未开放。
 
 `migrations/0002_sync.sql` 将 credentials 改为卡片 + 槽位主键，保留旧密文的 AAD 坐标；合并 OpenRouter 旧行，旧快照失效后重新确认账户余额。新增 devices（仅令牌哈希）、extension_sources（用户配置及教学定位器）、extension_status（最近读取状态及最后成功时间）。`server/extension.ts` 处理独立设备认证、限流、CORS、投影和配置；`shared/extension.ts` 计算过期 / 离线告警。MV3 service worker 使用 alarms、optional host permission 和隔离注入函数，复用或打开后台页，读取指定小显示元素后关闭自己的页；不会读取 Cookie、整页正文或浏览器页面存储。安装、教学和部署边界见 [扩展指南](extension.md)。
+
+## 无头采集器
+
+`collector/`（零依赖 Node ESM）在 Linux 机器上读取 CLI 自带的额度命令：`providers/<name>.mjs` 为插件，`lib/` 负责配置、缓存、单实例锁、推送与调度。`server/collector.ts` 处理 `POST /api/ext/collect`，按 (provider, 账户标签) 派生固定卡片 id，复用 providers / snapshots / facts_json，**没有新迁移**；采集状态存在 `providers.config_json.collector`，采集器设备在 `meta` 中标记，使其心跳不掩盖浏览器扩展离线。`shared/collector.ts` 是服务端与界面的契约（严格解析、重置券实时视图、72 小时提醒常量），采集器侧常量由契约测试对齐。详见 [采集器说明](collector.md)。
