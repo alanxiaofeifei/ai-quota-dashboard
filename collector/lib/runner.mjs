@@ -14,11 +14,15 @@ export const targets = (config, providers) => Object.keys(providers).flatMap(pro
 
 /** Milliseconds until this account may be read again after `minutes`; 0 means now. */
 export function dueIn(entry, minutes, now = Date.now()) {
-  const last = Date.parse(entry?.lastAttemptAt ?? '');
   // A timestamp from the future (clock moved back) must not stall the schedule.
-  if (!minutes || !Number.isFinite(last) || last > now + 60000) return 0;
+  if (!minutes) return 0;
+  const times = [entry?.lastAttemptAt, entry?.fetchedAt].map(Date.parse).filter(t => Number.isFinite(t) && t <= now + 60000);
+  if (!times.length) return 0;
+  const last = Math.max(...times);
   return Math.max(0, last + minutes * 60000 - now);
 }
+
+const interval = (config, { provider }, plugins) => Math.max(config.intervals?.[provider] ?? 0, plugins[provider].minimumSpacingMinutes);
 
 export async function observe(target, { providers, signal, env, cwd, now = Date.now }) {
   const { provider, account } = target;
@@ -32,17 +36,41 @@ export async function observe(target, { providers, signal, env, cwd, now = Date.
   }
 }
 
-export async function collectInto(dir, due, options) {
+/** Reserve the attempt before starting a costly CLI, even when another process is reading. */
+export async function collectAccount(config, dir, target, options) {
+  const { provider, account } = target, now = options.now ?? Date.now;
+  const costly = options.providers[provider].minimumSpacingMinutes > 0;
+  if (costly) {
+    const started = now();
+    let reserved = false;
+    updateEntry(dir, provider, account.label, entry => {
+      if (!options.force && dueIn(entry, interval(config, target, options.providers), started)) return false;
+      entry.lastAttemptAt = new Date(started).toISOString();
+      reserved = true;
+    }, started);
+    if (!reserved) return null;
+  }
+  const observation = await observe(target, { ...options, cwd: dir });
+  if (options.print && !costly) return observation;
+  if (observation.error) {
+    recordFailure(dir, provider, account.label, observation.error, now(), observation.observedAt);
+  } else {
+    const entry = recordSuccess(dir, observation, now());
+    if (options.print) return entry.observation;
+  }
+  return observation;
+}
+
+async function collectInto(config, dir, due, options) {
   let failed = 0;
   for (const target of due) {
-    const observation = await observe(target, options);
-    const now = (options.now ?? Date.now)();
-    if (observation.error) {
+    const observation = await collectAccount(config, dir, target, options);
+    if (!observation) {
+      options.log('collect_skipped', { provider: target.provider, account: target.account.label, reason: 'min_interval' });
+    } else if (observation.error) {
       failed++;
-      recordFailure(dir, observation.provider, observation.account, observation.error, now, observation.observedAt);
       options.log('collect_failed', { provider: observation.provider, account: observation.account, code: observation.error });
     } else {
-      recordSuccess(dir, observation, now);
       options.log('collected', { provider: observation.provider, account: observation.account, windows: observation.windows.length });
     }
   }
@@ -89,13 +117,8 @@ export async function pushPending(dir, config, due, { fetch, sleep, signal, log:
 
 export async function runOnce(config, dir, options) {
   ensureStateDir(dir);
-  const all = targets(config, options.providers), cache = readCache(dir), now = (options.now ?? Date.now)();
-  const due = all.filter(t => {
-    const wait = dueIn(findEntry(cache, t.provider, t.account.label), options.providers[t.provider].minimumSpacingMinutes, now);
-    if (wait) options.log('collect_skipped', { provider: t.provider, account: t.account.label, reason: 'min_interval' });
-    return !wait;
-  });
-  const failed = await collectInto(dir, due, { ...options, cwd: dir });
+  const all = targets(config, options.providers);
+  const failed = await collectInto(config, dir, all, options);
   const push = options.push ? await pushPending(dir, config, all, options) : { status: 'disabled' };
   if (options.push && !config.dashboardUrl) options.log('push_disabled', { reason: 'no_dashboard_url' });
   return { failed, push: push.status };
@@ -105,16 +128,18 @@ export async function runLoop(config, dir, options) {
   const { signal, providers, now = Date.now, wait = (ms, s) => delay(ms, undefined, { signal: s }) } = options;
   ensureStateDir(dir);
   const state = {}, all = targets(config, providers);
-  const interval = t => Math.max(config.intervals[t.provider], providers[t.provider].minimumSpacingMinutes);
   const entry = t => findEntry(readCache(dir), t.provider, t.account.label);
   // Kept in memory as well, so a read-only cache cannot turn the loop into a busy loop.
   const attempted = new Map();
-  const remaining = t => Math.max(dueIn(entry(t), interval(t), now()), dueIn(attempted.get(t), interval(t), now()));
+  const remaining = t => {
+    const minutes = interval(config, t, providers), time = now();
+    return Math.max(dueIn(entry(t), minutes, time), dueIn(attempted.get(t), minutes, time));
+  };
   while (!signal.aborted) {
     try {
       const due = all.filter(t => !remaining(t));
       for (const t of due) attempted.set(t, { lastAttemptAt: new Date(now()).toISOString() });
-      await collectInto(dir, due, { ...options, cwd: dir });
+      await collectInto(config, dir, due, options);
       if (options.push) await pushPending(dir, config, all, { ...options, state });
     } catch (error) {
       if (signal.aborted) break;

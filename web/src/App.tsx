@@ -5,7 +5,7 @@ import { zh } from '../../shared/locales/zh-CN';
 import { en } from '../../shared/locales/en';
 import { syncAlerts } from '../../shared/extension';
 import { resetCreditView } from '../../shared/collector';
-import { CollectorWindows, ResetCreditsRow } from './CollectorCard';
+import { CollectorErrorMessage, CollectorWindows, ResetCreditsRow } from './CollectorCard';
 import { SyncDialog,type SyncConfig } from './SyncDialog';
 import { api, ApiError } from './api';
 import { amount, duration, timestamp } from './format';
@@ -67,7 +67,7 @@ export function App() {
      {p.type==='openrouter'&&(!first||first.amount===null)&&<p className="help">{text.addManagement} <a href="https://openrouter.ai/settings/management-keys" target="_blank" rel="noopener noreferrer">Management Key ↗</a></p>}
      </>}
      {collected&&credits&&<ResetCreditsRow view={credits} locale={locale} now={now}/>}
-     {p.collector?.error&&<p className="card-error">{text.collectorFailed}：{t(p.collector.error)}{p.snapshot?` · ${text.keptLast}`:''}</p>}
+     {p.collector?.error&&<CollectorErrorMessage collector={p.collector} hasSnapshot={!!p.snapshot} locale={locale}/>}
      {sync.sources.some(s=>s.providerId===p.id)&&!sync.sources.some(s=>s.providerId===p.id&&s.enabled)&&<p className="card-error">{locale==='en'?'Automatic sources are disabled':'未启用：请在扩展设置中启用来源'}</p>}{cardAlerts.map((a,i)=><p className="card-error" key={i}>{t(a.state)}</p>)}
      {!collected&&<><p className="metric-label">{first?t(first.label):text.notConfigured}</p>
      {first?.unit==='percent'&&first.amount!==null&&<div className="progress" role="progressbar" aria-label={t(first.label)} aria-valuenow={Number(first.amount)} aria-valuemin={0} aria-valuemax={100}><span style={{width:`${Number(first.amount)}%`}}/></div>}

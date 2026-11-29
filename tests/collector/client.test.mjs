@@ -126,15 +126,17 @@ describe('config, token file and pairing', () => {
   const load = value => loadConfig(providers, { HOME: dir, QUOTA_COLLECTOR_CONFIG: write('config.json', JSON.stringify(value)) });
   const base = { accounts: { codex: [{ label: 'A' }], antigravity: [{ label: 'one' }, { label: 'two', home: '~/second' }] } };
 
-  it('parses accounts, per-account HOME, defaults and a reserved claude interval', async () => {
-    const config = await load({ ...base, dashboardUrl: `${origin}/some/path`, tokenFile: 'device-token', intervals: { codex: 15, claude: 45 } });
+  it('parses accounts, per-account HOME, and the default and clamped Claude intervals', async () => {
+    const config = await load({ ...base, dashboardUrl: `${origin}/some/path`, tokenFile: 'device-token', intervals: { codex: 15, claude: 5 } });
     expect(config.dashboardUrl).toBe(origin);
     expect(config.tokenFile).toBe(path.join(dir, 'device-token'));
     expect(config.accounts.antigravity[1].home).toBe(path.join(dir, 'second'));
-    expect(config.intervals).toEqual({ codex: 15, antigravity: 10 });
+    expect(config.intervals).toEqual({ codex: 15, antigravity: 10, claude: 30 });
+    expect((await load({ ...base, intervals: { claude: 90 } })).intervals.claude).toBe(90);
     const fallback = await loadConfig(providers, { HOME: dir });
     expect(fallback.dashboardUrl).toBeNull();
     expect(fallback.accounts.codex).toEqual([{ label: '默认账户' }]);
+    expect(fallback.intervals.claude).toBe(45);
   });
   it('rejects unsafe or ambiguous configuration', async () => {
     for (const value of [
@@ -230,6 +232,32 @@ describe('collect and push cycle', () => {
     await run();
     expect(collect).toHaveBeenCalledTimes(2);
     expect(dueIn({ lastAttemptAt: new Date(clock + 3600000).toISOString() }, 30, clock)).toBe(0);
+    expect(dueIn({ fetchedAt: new Date(clock).toISOString() }, 30, clock)).toBe(1800000);
+  });
+  it('honors the configured Claude interval across successful reads, failure and loop restart', async () => {
+    const config = { accounts: { claude: [{ label: 'A' }] }, intervals: { claude: 45 } };
+    const collect = vi.fn().mockImplementationOnce(reading(5)).mockImplementation(failing);
+    const base = options({ providers: { claude: { ...providers.claude, collect } }, push: false, now });
+    const run = () => runOnce(config, dir, base);
+    await run();
+    clock += 44 * 60000;
+    await run();
+    expect(collect).toHaveBeenCalledTimes(1);
+    clock += 60000;
+    expect((await run()).failed).toBe(1);
+    expect(collect).toHaveBeenCalledTimes(2);
+    expect(findEntry(readCache(dir), 'claude', 'A')).toMatchObject({
+      observation: { windows: [{ remainingPercent: 5 }] }, lastAttemptAt: new Date(clock).toISOString(), lastError: { code: 'timeout' },
+    });
+    const retryAt = new Date(clock + 45 * 60000).toISOString();
+    const controller = new AbortController();
+    const wait = async ms => {
+      clock += ms;
+      if (collect.mock.calls.length === 3) controller.abort();
+    };
+    await runLoop(config, dir, { ...base, signal: controller.signal, wait });
+    expect(collect).toHaveBeenCalledTimes(3);
+    expect(findEntry(readCache(dir), 'claude', 'A').lastAttemptAt).toBe(retryAt);
   });
   it('loops on the configured interval, survives failures and stops on abort', async () => {
     const controller = new AbortController(), waits = [];

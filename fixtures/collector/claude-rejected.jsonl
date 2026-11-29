@@ -1,0 +1,2 @@
+{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"resetsAt":1795929600,"status":"rejected"},"seven_day":{"utilization":1,"resetsAt":1796361600,"status":"allowed"}}}}
+{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Synthetic usage limit reached"]}

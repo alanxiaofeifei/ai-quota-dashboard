@@ -25,6 +25,11 @@ export function percent(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? Math.round(value * 100) / 100 : null;
 }
 
+export function epoch(seconds) {
+  if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 4e10) return null;
+  return new Date(seconds * 1000).toISOString();
+}
+
 export function window(id, label, remainingPercent, resetsAt, state = remainingPercent === null ? 'unknown' : 'ok') {
   // A disabled window has neither a value nor a countdown.
   return { id, label, remainingPercent: state === 'ok' ? remainingPercent : null, resetsAt: state === 'disabled' ? null : resetsAt, state };

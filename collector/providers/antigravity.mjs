@@ -40,7 +40,7 @@ export function parseUsage(text) {
   return { plan: null, windows, resetCredits: null };
 }
 
-export async function collect({ account = {}, signal, env = process.env, cwd, command = 'agy', args = ['--print', '/usage'], timeoutMs = 45000 } = {}) {
+export async function collect({ account = {}, signal, env = process.env, cwd, command = 'agy', args = ['--print', '/usage'], timeoutMs = 15000 } = {}) {
   const childEnv = cliEnv(env);
   if (account.home) {
     // A separate HOME is a separate `agy` login; XDG overrides would defeat that.
@@ -49,8 +49,12 @@ export async function collect({ account = {}, signal, env = process.env, cwd, co
     childEnv.HOME = account.home;
     for (const key of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']) delete childEnv[key];
   }
+  const checkLogin = text => {
+    if (/\bauthentication required\b/i.test(text)) throw new CollectError('login_required');
+  };
   return runCli({
     command, args, env: childEnv, cwd, signal, timeoutMs,
+    onStdout: checkLogin, onStderr: checkLogin,
     onExit: ({ code, stdout, stderr }) => {
       if (code !== 0) throw new CollectError(classifyFailure(`${stderr}\n${stdout.slice(0, 4096)}`));
       try { return parseUsage(stdout); } catch (error) {

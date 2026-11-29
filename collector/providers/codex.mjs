@@ -1,17 +1,12 @@
 // Codex: `codex app-server` JSON-RPC over stdio, method account/rateLimits/read. No model call.
 import { cliEnv, runCli } from '../lib/exec.mjs';
-import { CollectError, classifyFailure, maxMoreExpiries, maxResetCredits, percent, window } from '../lib/schema.mjs';
+import { CollectError, classifyFailure, epoch, maxMoreExpiries, maxResetCredits, percent, window } from '../lib/schema.mjs';
 
 export const defaultIntervalMinutes = 10, minIntervalMinutes = 5, maxIntervalMinutes = 15, minimumSpacingMinutes = 0;
 export const supportsHome = false;
 
 const durations = { 300: ['five_hour', '5 小时窗口'], 10080: ['weekly', '周额度'] };
 const statuses = ['available', 'redeeming', 'redeemed', 'unknown'];
-
-function epoch(seconds) {
-  if (!Number.isInteger(seconds) || seconds <= 0 || seconds > 4e10) return null;
-  return new Date(seconds * 1000).toISOString();
-}
 
 // Count and expiries are derived from ALL detail rows, before the list is capped.
 function resetCredits(value, now) {

@@ -1,6 +1,18 @@
-# 当前检查点 · 采集器第一阶段（Codex + Antigravity）已在本地分支实现，待集成
+# 当前检查点 · 采集器第二阶段（Claude Code + Antigravity 多账户）
 
-2026-11-29。[PR #17](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/17)，分支 `feat/collector-p1`。**本轮修复仅在本地提交，待集成。**
+2026-11-29。任务入口 `P2.md`，本地分支 `feat/collector-p2` 从第一阶段的合并提交 `3759666` 开始。[第一阶段 PR #17](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/17)
+
+- Claude Code 采集器从最后一条带窗口的 `rate_limit_event` 读取 5 小时、周额度及可选的 Opus / Sonnet 周额度。固定登录 shell 命令每次消耗一条简短 Haiku 请求。默认 45 分钟，最低 30 分钟，尝试时间在启动前写入缓存，失败和重启后也按此间隔执行。
+- Claude Code 使用独立的「采集器」卡片及 2 小时过期阈值。设备摘要返回各窗口，保留已测得的 0%。缓存仍是 v2，Worker 配置与 D1 迁移沿用第一阶段。
+- 两个 Antigravity HOME 的独立读数、缓存、卡片和登录失败通过合成验证。CLI 出现认证提示即终止，卡片显示「需要登录」并提示使用该账户的 HOME。[第二账号登录步骤](collector.md#agy-login)
+- 门禁通过（Node 24.22.1、npm 11.21.1、Wrangler 4.162.0）。`npm ci`、`npm run typecheck`、`npm test`（240）、`npm run build`（Worker dry run）、`npm run test:extension`（44）、`npm run test:manifest`（17）、`git diff --check`。
+- 交付为本地提交。集成者审阅分支后负责后续 PR、部署与线上验证。所有者需在采集机上完成 Antigravity 第二账号登录并核对读数，也需用已配置的 Claude 登录 shell 实测一次。第三阶段继续实现读取 `latest.json` 的 `quota` CLI。
+
+---
+
+# 此前检查点 · 采集器第一阶段（Codex + Antigravity）
+
+2026-11-29。[PR #17](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/17) 已合并，合并提交 `3759666`。
 
 ## 本阶段完成
 
@@ -22,7 +34,7 @@
 ## 下一步
 
 1. 集成者：审阅分支 → 推送 / PR / CI → 部署 Worker（无需迁移）→ 在采集机 `--once` 验证卡片 → 配置 cron 运行 `ensure-running.sh`。
-2. 第二阶段：`providers/claude.mjs`、Antigravity 多账户实测；第三阶段：读取 `latest.json` 的 `quota` CLI。
+2. 后续采集器状态见当前检查点。
 3. 下方 v1.2 的真实登录验收仍然待办。
 
 ---

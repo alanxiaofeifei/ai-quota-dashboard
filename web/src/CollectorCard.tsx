@@ -1,5 +1,5 @@
 // Collector-fed card body: every window with its remaining percent, plus the reset-credit row.
-import type { resetCreditView } from '../../shared/collector';
+import type { CollectorCard, resetCreditView } from '../../shared/collector';
 import type { QuotaItem } from '../../shared/contracts';
 import { zh } from '../../shared/locales/zh-CN';
 import { en } from '../../shared/locales/en';
@@ -7,6 +7,14 @@ import { amount, duration, timestamp } from './format';
 
 const messages = (locale: string) => locale === 'en' ? en : zh;
 const label = (locale: string, key: string) => messages(locale)[key as keyof typeof zh] ?? key;
+
+export function CollectorErrorMessage({collector, hasSnapshot, locale}: {collector: CollectorCard; hasSnapshot: boolean; locale: string}) {
+ if (!collector.error) return null;
+ const text = messages(locale), login = collector.error === 'login_required';
+ return <p className="card-error">{login
+  ? <>{text.collectorLoginRequired} · {collector.provider === 'antigravity' ? text.agyLoginHint : text.collectorLoginHint}</>
+  : <>{text.collectorFailed}：{label(locale, collector.error)}</>}{hasSnapshot ? ` · ${text.keptLast}` : ''}</p>;
+}
 
 export function CollectorWindows({items, locale, now}: {items: QuotaItem[]; locale: string; now: number}) {
  const text = messages(locale);

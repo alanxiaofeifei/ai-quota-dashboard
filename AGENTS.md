@@ -90,9 +90,10 @@
 
 ## 采集器规则（`collector/`）
 
-- 零运行时依赖、Node 24 ESM；只执行已确认的 CLI 命令（`codex app-server`、`agy --print "/usage"`；Claude 为第二阶段），不读取任何 CLI 的凭据文件、Cookie 或未公开接口。
+- 零运行时依赖、Node 24 ESM；只执行已确认的 CLI 命令（`codex app-server`、`agy --print "/usage"`、`bash -lc 'claude -p ok --model haiku --output-format stream-json --verbose --no-session-persistence'`），不读取任何 CLI 的凭据文件、Cookie 或未公开接口。
 - 百分比一律为剩余值；`disabled` / `unknown` / 失败不带数值；失败不覆盖最后成功读数；推送使用原始观测时间。读不到的窗口只能以 `stale` + 原观测时间沿用旧值。
 - 子进程只传最小环境变量（`collector/lib/exec.mjs`）；缓存读改写必须经 `updateEntry` 的跨进程锁。
+- Claude 每次采集消耗一条 Haiku 请求；默认间隔 45 分钟，最低 30 分钟，启动子进程前持锁记录尝试时间，失败同样计入。仅 `--once --force` / `--print --force` 可跳过间隔。Claude 登录 shell 只继承 `HOME PATH USER LANG TERM TMPDIR`，由 shell 自行加载登录环境。
 - 设备令牌只从 0600 的 `tokenFile` 读取，不进仓库、日志、缓存、命令参数；上游错误只归类为固定代码。
 - 修改数据格式时同步 `shared/collector.ts`、`collector/lib/schema.mjs`、`docs/collector.md` 和契约测试；缓存格式变化需升级 `version`。
 - `latest.json` 当前写入 `version: 2`；读取 v1 时在内存中迁移，下一次持锁写入时原子保存 v2。

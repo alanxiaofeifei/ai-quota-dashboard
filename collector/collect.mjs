@@ -2,20 +2,21 @@
 // Headless quota collector. Zero dependencies, Node 24+. See docs/collector.md.
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureStateDir, findEntry, readCache, recordFailure, recordSuccess, stateDir } from './lib/cache.mjs';
+import { ensureStateDir, findEntry, readCache, stateDir } from './lib/cache.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { acquireLock, isLocked } from './lib/lock.mjs';
 import { pair } from './lib/pair.mjs';
-import { dueIn, log, observe, runLoop, runOnce, targets } from './lib/runner.mjs';
+import { collectAccount, log, runLoop, runOnce, targets } from './lib/runner.mjs';
 import { providers } from './providers/index.mjs';
 
-const usage = `Usage: node collector/collect.mjs <mode> [--no-push]
+const usage = `Usage: node collector/collect.mjs <mode> [--no-push] [--force]
   --once        collect enabled accounts once, update the cache and push
   --loop        keep running with per-provider intervals (single instance)
   --print       collect and print normalised JSON; never pushes
   --pair        read a dashboard pairing code from stdin and store the token (0600)
   --is-running  exit 0 if a loop is running, 1 otherwise
-  --no-push     with --once / --loop: update the cache only`;
+  --no-push     with --once / --loop: update the cache only
+  --force       with --once / --print: bypass the Claude interval`;
 
 async function readStdin() {
   let text = '';
@@ -27,12 +28,13 @@ async function readStdin() {
 }
 
 export async function main(args, env = process.env, overrides = {}) {
-  const modes = args.filter(a => a !== '--no-push');
-  if (modes.length !== 1 || !['--once', '--loop', '--print', '--pair', '--is-running', '--help'].includes(modes[0])) {
+  const [mode, ...extraModes] = args.filter(a => a !== '--no-push' && a !== '--force');
+  const force = args.includes('--force');
+  if (extraModes.length || !['--once', '--loop', '--print', '--pair', '--is-running', '--help'].includes(mode) || force && !['--once', '--print'].includes(mode)) {
     console.error(usage);
     return 2;
   }
-  const mode = modes[0], push = !args.includes('--no-push');
+  const push = !args.includes('--no-push');
   const plugins = overrides.providers ?? providers, report = overrides.log ?? log;
   if (mode === '--help') { console.log(usage); return 0; }
   const dir = stateDir(env);
@@ -48,22 +50,28 @@ export async function main(args, env = process.env, overrides = {}) {
   const stop = () => controller.abort();
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
-  const options = { providers: plugins, signal: controller.signal, env, log: report, push, fetch: overrides.fetch };
+  const options = { providers: plugins, signal: controller.signal, env, log: report, push, force, fetch: overrides.fetch };
   try {
     if (mode === '--print') {
       ensureStateDir(dir);
       const output = [];
       for (const target of targets(config, plugins)) {
-        const spacing = plugins[target.provider].minimumSpacingMinutes;
-        const cached = findEntry(readCache(dir), target.provider, target.account.label);
-        // Costly providers print the cached reading (with its real time) inside the minimum interval.
-        if (dueIn(cached, spacing)) {
-          output.push(cached.observation ?? { provider: target.provider, account: target.account.label, observedAt: cached.lastAttemptAt, windows: [], error: cached.lastError?.code ?? 'internal_error' });
+        const observation = await collectAccount(config, dir, target, { ...options, print: true });
+        if (observation) {
+          output.push(observation);
           continue;
         }
-        const observation = await observe(target, { ...options, cwd: dir });
-        if (spacing) observation.error ? recordFailure(dir, target.provider, target.account.label, observation.error, Date.now(), observation.observedAt) : recordSuccess(dir, observation);
-        output.push(observation);
+        const cached = findEntry(readCache(dir), target.provider, target.account.label);
+        const previous = cached?.observation;
+        if (previous && cached.lastError) {
+          const windows = previous.windows.map(w => w.state === 'ok' ? { ...w, state: 'stale', observedAt: previous.observedAt } : w);
+          output.push({ ...previous, windows });
+        } else {
+          output.push(previous ?? {
+            provider: target.provider, account: target.account.label, observedAt: cached?.lastError?.at ?? null,
+            windows: [], error: cached?.lastError?.code ?? 'internal_error',
+          });
+        }
       }
       console.log(JSON.stringify(output, null, 2));
       return output.some(o => o.error) ? 1 : 0;

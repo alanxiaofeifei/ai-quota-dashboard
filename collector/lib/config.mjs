@@ -3,7 +3,6 @@ import { constants } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { reservedProviders } from '../providers/index.mjs';
 
 export class ConfigError extends Error {
   constructor(code) {
@@ -41,7 +40,7 @@ export function parseConfig(value, providers, env, base) {
   object(value, ['dashboardUrl', 'tokenFile', 'accounts', 'intervals'], 'invalid_config');
   if ((value.dashboardUrl === undefined) !== (value.tokenFile === undefined)) fail('dashboard_url_and_token_file_go_together');
   const accounts = {}, intervals = {};
-  const names = [...Object.keys(providers), ...reservedProviders];
+  const names = Object.keys(providers);
   object(value.accounts, names, 'unknown_provider');
   object(value.intervals ?? {}, names, 'unknown_provider');
   for (const [name, plugin] of Object.entries(providers)) {
@@ -58,7 +57,7 @@ export function parseConfig(value, providers, env, base) {
     if (new Set(accounts[name].map(a => a.home ?? path.resolve(home(env)))).size !== accounts[name].length) fail('duplicate_account_home');
     const minutes = value.intervals?.[name] ?? plugin.defaultIntervalMinutes;
     if (!Number.isInteger(minutes) || minutes < plugin.minIntervalMinutes || minutes > plugin.maxIntervalMinutes) fail('invalid_interval');
-    intervals[name] = minutes;
+    intervals[name] = Math.max(minutes, plugin.minimumSpacingMinutes);
   }
   return {
     dashboardUrl: value.dashboardUrl === undefined ? null : dashboardOrigin(value.dashboardUrl),

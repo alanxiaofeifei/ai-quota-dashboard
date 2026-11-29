@@ -10,7 +10,7 @@ import { cardState, type Provider } from '../../shared/contracts';
 import { MAX_COLLECTOR_CARDS, parseCollect, RESET_CREDIT_EXPIRY_WARNING_MS, resetCreditView, type ResetCredit } from '../../shared/collector';
 import { syncAlerts, VALUE_REGEX, type SyncSource } from '../../shared/extension';
 import { demoProviders } from '../../server/demo';
-import { CollectorWindows, ResetCreditsRow } from '../../web/src/CollectorCard';
+import { CollectorErrorMessage, CollectorWindows, ResetCreditsRow } from '../../web/src/CollectorCard';
 import worker, { type Env } from '../../worker/index';
 
 const env = (): Env => ({ AUTH_MODE: 'access', CF_ACCESS_TEAM_DOMAIN: 'synthetic.cloudflareaccess.com', CF_ACCESS_AUD: 'synthetic-audience', OWNER_EMAIL: 'synthetic@example.invalid', DB: database(), ASSETS: {} as Fetcher });
@@ -77,6 +77,41 @@ describe('POST /api/ext/collect guards', () => {
 });
 
 describe('collector cards', () => {
+ it('shows four Claude windows on a dedicated card and includes them in the device summary', async () => {
+  const e = env(), token = await pair(e), account = 'Synthetic Claude', observedAt = iso();
+  const windows = [win('five_hour', 0), win('weekly', 54), win('weekly_opus', 38.5), win('weekly_sonnet', 72)];
+  const body = { provider: 'claude', account, observedAt, windows };
+  expect((await handleApi(operator('/api/providers', { type: 'claude', accountLabel: account }), e)).status).toBe(201);
+  const manualId = (await overview(e.DB))[0].id;
+  expect((await handleApi(operator(`/api/providers/${manualId}/manual`, { items: [{ id: 'weekly_percent', unit: 'percent', amount: 15 }] }), e)).status).toBe(200);
+  expect((await send(e, token, body)).status).toBe(200);
+  for (const invalid of [
+   { ...body, provider: 'codex' }, { ...body, windows: [win('seven_day_opus', 80)] },
+   { ...body, windows: [win('weekly_opus', 101)] }, { ...body, windows: [win('weekly_sonnet', 0, 'unknown')] },
+  ]) expect((await send(e, token, invalid)).status).toBe(400);
+  const cards = await overview(e.DB), id = await collectorCardId('claude', account);
+  const card = cards.find(p => p.id === id)!;
+  expect(cards).toHaveLength(2);
+  expect(cards.find(p => p.id === manualId)).toMatchObject({ source: 'manual', snapshot: { items: [{ amount: 15 }] } });
+  const sources = (await syncConfig(e.DB)).sources;
+  expect(sources.map(s => s.providerId)).toEqual([manualId]);
+  expect(card).toMatchObject({ type: 'claude', label: 'Claude Code', source: 'collector', snapshot: { staleAfter: 7200 } });
+  const response = await worker.fetch(ext('summary', token), e);
+  const summary = await response.json() as {providers: {id: string}[]};
+  expect(response.status).toBe(200);
+  const keys = [['five_hour', '5 小时', 0], ['weekly', '周额度', 54], ['weekly_opus', 'Opus · 周额度', 38.5], ['weekly_sonnet', 'Sonnet · 周额度', 72]];
+  expect(summary.providers.find(row => row.id === id)).toMatchObject({ windows: keys.map(([id, label, remainingPercent]) => ({ id, label, remainingPercent, state: 'ok' })) });
+  expect(summary.providers.find(row => row.id === manualId)).not.toHaveProperty('windows');
+  const markup = renderToStaticMarkup(createElement(CollectorWindows, { items: card.snapshot!.items, locale: 'zh-CN', now: Date.now() }));
+  for (const text of ['Opus · 周额度', 'Sonnet · 周额度', '剩余 38.5%', '剩余 0%']) expect(markup).toContain(text);
+ });
+
+ it('shows actionable login guidance on the Antigravity card', () => {
+  const collector = { provider: 'antigravity' as const, account: 'Synthetic B', error: 'login_required' as const, attemptAt: iso() };
+  const markup = renderToStaticMarkup(createElement(CollectorErrorMessage, { collector, hasSnapshot: true, locale: 'zh-CN' }));
+  for (const text of ['需要登录', '用该账户配置的 HOME 运行 agy', '保留上次成功记录']) expect(markup).toContain(text);
+ });
+
  it('creates one card per provider and account, with stable ids and remaining percentages', async () => {
   const e = env(), token = await pair(e);
   for (const body of [codex(), codex({ account: 'Synthetic B' }), antigravity(), codex({ provider: 'claude', plan: undefined, resetCredits: undefined })]) expect((await send(e, token, body)).status).toBe(200);
