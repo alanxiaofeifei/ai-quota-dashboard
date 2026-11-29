@@ -141,7 +141,7 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
 `~/.local/state/quota-collector/latest.json`（目录 0700、文件 0600、原子替换；可用 `QUOTA_COLLECTOR_STATE_DIR` 改目录）。供后续 `quota` CLI 读取，格式带版本号：
 
 ```jsonc
-{ "version": 1, "updatedAt": "…", "accounts": [ {
+{ "version": 2, "updatedAt": "…", "accounts": [ {
   "provider": "codex", "account": "默认账户",
   "observation": { /* 最后一次成功读数，没有成功过则为 null */ },
   "observedAt": "…", "fetchedAt": "…", "lastAttemptAt": "…",
@@ -149,6 +149,8 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
   "pushed": { "origin": "…", "observedAt": "…", "errorAt": "…" }
 } ] }
 ```
+
+v2 的窗口可用 `state: "stale"` 并带原始 `observedAt`。读取 v1 时在内存中升级，保留读数、时间、失败状态和推送标记，下一次持锁更新时原子写入 v2。升级前缓存中已有的 `expiresAt: null` 无法反推出字段是否曾被省略，下一次成功读取会更新券明细。
 
 缓存条目只向前走：较旧的观测或失败不会覆盖较新的（存下的时间若来自未来，例如时钟回拨，则不阻挡）。读取缓存的程序必须结合 `observedAt`、`lastError`、各窗口的 `state`（`stale` 带自己的 `observedAt`）和 `resetsAt` 判断新鲜度：过期、沿用或已过重置时间的数值需要重新确认。
 

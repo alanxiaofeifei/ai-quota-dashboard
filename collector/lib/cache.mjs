@@ -8,13 +8,17 @@ import { withLock } from './lock.mjs';
 import { mergeWindows } from './schema.mjs';
 
 export { ensureStateDir, writePrivate };
-export const cacheVersion = 1;
+export const cacheVersion = 2;
 export const stateDir = (env = process.env) => env.QUOTA_COLLECTOR_STATE_DIR || path.join(home(env), '.local', 'state', 'quota-collector');
 
 export function readCache(dir) {
   try {
     const value = JSON.parse(readFileSync(path.join(dir, 'latest.json'), 'utf8'));
-    if (value?.version === cacheVersion && Array.isArray(value.accounts)) return value;
+    if (Array.isArray(value?.accounts)) {
+      if (value.version === cacheVersion) return value;
+      // v2 accepts both v1 window shapes. The next locked update persists the upgrade.
+      if (value.version === 1) return { ...value, version: cacheVersion };
+    }
   } catch { /* missing or damaged: start empty, the next read refills it */ }
   return { version: cacheVersion, updatedAt: null, accounts: [] };
 }

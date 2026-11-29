@@ -95,4 +95,5 @@
 - 子进程只传最小环境变量（`collector/lib/exec.mjs`）；缓存读改写必须经 `updateEntry` 的跨进程锁。
 - 设备令牌只从 0600 的 `tokenFile` 读取，不进仓库、日志、缓存、命令参数；上游错误只归类为固定代码。
 - 修改数据格式时同步 `shared/collector.ts`、`collector/lib/schema.mjs`、`docs/collector.md` 和契约测试；缓存格式变化需升级 `version`。
+- `latest.json` 当前写入 `version: 2`；读取 v1 时在内存中迁移，下一次持锁写入时原子保存 v2。
 - 测试使用 `fixtures/collector/` 合成数据、假 CLI 与模拟网络（`npm test` 覆盖 `tests/collector/`）。本机核对真实读数用 `--print`，或用不含 `dashboardUrl` 的临时配置；未经授权不向线上实例推送。

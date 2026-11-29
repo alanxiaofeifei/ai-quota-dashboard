@@ -81,7 +81,25 @@ describe('cache', () => {
     recordSuccess(state, observation('2030-01-01T00:10:00.000Z'));
     expect(statSync(path.join(state, 'latest.json')).mode & 0o777).toBe(0o600);
     expect(readdirSync(state)).toEqual(['latest.json']);
-    expect(readCache(state)).toMatchObject({ version: 1, accounts: [{ provider: 'codex', account: 'A', observedAt: '2030-01-01T00:10:00.000Z' }] });
+    expect(readCache(state)).toMatchObject({ version: 2, accounts: [{ provider: 'codex', account: 'A', observedAt: '2030-01-01T00:10:00.000Z' }] });
+  });
+  it('loads both v1 window shapes and persists v2 on the next locked update', () => {
+    const file = path.join(dir, 'latest.json'), reading = observation();
+    const entries = [
+      { provider: 'codex', account: 'A', observation: reading, observedAt: reading.observedAt, fetchedAt: reading.observedAt, lastAttemptAt: reading.observedAt, lastError: null, pushed: null },
+      { provider: 'codex', account: 'B', observation: { ...reading, account: 'B', windows: [{ ...reading.windows[0], state: 'stale', observedAt: '2029-12-31T23:00:00.000Z' }] }, observedAt: reading.observedAt, fetchedAt: reading.observedAt, lastAttemptAt: reading.observedAt, lastError: { code: 'timeout', at: reading.observedAt }, pushed: { origin, observedAt: reading.observedAt } },
+    ];
+    const v1 = { version: 1, updatedAt: reading.observedAt, accounts: entries };
+    writeFileSync(file, JSON.stringify(v1), { mode: 0o600 });
+    expect(readCache(dir)).toEqual({ ...v1, version: 2 });
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(v1);
+
+    const next = '2030-01-01T00:10:00.000Z';
+    recordFailure(dir, 'codex', 'A', 'timeout', Date.parse(next));
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      version: 2, updatedAt: next,
+      accounts: [{ ...entries[0], lastAttemptAt: next, lastError: { code: 'timeout', at: next } }, entries[1]],
+    });
   });
   it('failures keep the last good values and their times', () => {
     recordSuccess(dir, observation(), Date.parse('2030-01-01T00:00:01Z'));
