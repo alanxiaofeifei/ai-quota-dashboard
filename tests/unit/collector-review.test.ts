@@ -140,6 +140,16 @@ describe('partial readings keep the last good values', () => {
   expect((await items(e)).map(i => i[0])).toEqual(['weekly_percent']);
   expect((await send(e, token, codex({ windows: [win('weekly', 40, 'stale')] }))).status).toBe(400);
  });
+ it('carries the complete reading committed between a partial read and its write', async () => {
+  const e = env(), token = await pair(e), t0 = iso(-120000), t1 = iso(-60000), t2 = iso(-30000);
+  expect((await send(e, token, codex({ observedAt: t0, windows: [win('five_hour', 10), win('weekly', 30)] }))).status).toBe(200);
+  const racing = { ...e, DB: interleaved(e.DB, async () => {
+   expect((await send(e, token, codex({ observedAt: t1, windows: [win('five_hour', 77), win('weekly', 35)] }))).status).toBe(200);
+  }) };
+  expect((await send(racing, token, codex({ observedAt: t2, windows: [win('weekly', 40)] }))).status).toBe(200);
+  expect((await overview(e.DB))[0].snapshot?.observedAt).toBe(t2);
+  expect(await items(e)).toEqual([['five_hour_percent', 77, 'stale', t1], ['weekly_percent', 40, 'ok', null]]);
+ });
 });
 
 describe('disabled windows and reset credits', () => {

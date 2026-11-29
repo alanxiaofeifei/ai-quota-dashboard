@@ -1,5 +1,5 @@
 // POST /api/ext/collect: one card per (provider, account), fed by the headless collector.
-import { collectorItems, collectorTargets, MAX_COLLECTOR_CARDS, mergeItems, parseCollect, resetCreditView, type Observation } from '../shared/collector';
+import { collectorItems, collectorTargets, MAX_COLLECTOR_CARDS, parseCollect, resetCreditView, type Observation } from '../shared/collector';
 import { preset } from '../shared/catalog';
 import { InputError, type QuotaItem, type Snapshot } from '../shared/contracts';
 import { snapshotStatement } from './db';
@@ -25,7 +25,7 @@ export async function ingestCollect(db: D1Database, deviceId: string, body: unkn
  const observation = parseCollect(body, now), {provider, account, observedAt, error} = observation, target = collectorTargets[provider];
  const id = await collectorCardId(provider, account);
  const row = await db.prepare('SELECT config_json FROM providers WHERE id=?').bind(id).first<{config_json: string}>();
- const saved = await db.prepare('SELECT source,observed_at,items_json FROM snapshots WHERE provider_id=?').bind(id).first<{source: string; observed_at: string; items_json: string}>();
+ const saved = await db.prepare('SELECT observed_at FROM snapshots WHERE provider_id=?').bind(id).first<{observed_at: string}>();
  const config = row ? JSON.parse(row.config_json) : null;
  // Values only compete with stored values; a failure must also be newer than the last recorded attempt.
  // This early answer is repeated as SQL predicates below, which decide when pushes race.
@@ -48,9 +48,8 @@ export async function ingestCollect(db: D1Database, deviceId: string, body: unkn
  // A failure never touches the snapshot: the last good values and their time are kept.
  // The account label follows the card, which the owner may have renamed.
  if (!error) {
-  const previous = saved?.source === 'collector' ? {items: JSON.parse(saved.items_json) as QuotaItem[], observedAt: saved.observed_at} : null;
-  const items = mergeItems(provider, collectorItems(observation), observedAt, previous);
-  statements.push(snapshotStatement(db, id, snapshotOf(observation, items, config?.accountLabel ?? account, now), now, true));
+  const windowIds = Object.values(target.windows).map(({item}) => item);
+  statements.push(snapshotStatement(db, id, snapshotOf(observation, collectorItems(observation), config?.accountLabel ?? account, now), now, windowIds));
  }
  const results = await db.batch(statements);
  if (!row && !await db.prepare('SELECT id FROM providers WHERE id=?').bind(id).first()) throw new InputError('collector_card_limit', 422);

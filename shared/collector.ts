@@ -118,24 +118,6 @@ export function collectorItems(observation: Observation): QuotaItem[] {
 }
 
 /**
- * Items for the new snapshot: a window that is unknown or missing in this read keeps the value of
- * the earlier collector snapshot as state 'stale' with the time it was really observed.
- * Explicitly disabled windows stay empty.
- */
-export function mergeItems(provider: CollectorProvider, items: QuotaItem[], observedAt: string, previous: {items: QuotaItem[]; observedAt: string} | null): QuotaItem[] {
- const earlier = new Map<string, QuotaItem>();
- for (const i of previous?.items ?? []) {
-  if (i.amount === null || i.state !== undefined && i.state !== 'stale') continue;
-  const at = i.observedAt ?? previous!.observedAt;
-  if (Date.parse(observedAt) - Date.parse(at) <= STALE_RETENTION_MS) earlier.set(i.id, {...i, state: 'stale', observedAt: at});
- }
- return Object.values(collectorTargets[provider].windows).flatMap(({item}) => {
-  const now = items.find(i => i.id === item), kept = !now || now.state === 'unknown' ? earlier.get(item) : undefined;
-  return kept ? [kept] : now ? [now] : [];
- });
-}
-
-/**
  * Live view of reset credits. Credits whose expiry has passed are removed from both the list and
  * the count. `availableCount` may exceed the details the provider gave; `incomplete` says that some
  * of the count has no known expiry, so it cannot be confirmed as still valid.
