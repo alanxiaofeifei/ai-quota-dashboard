@@ -10,6 +10,7 @@ import { collect, parseStream } from '../../collector/providers/claude.mjs';
 
 const fixture = name => readFileSync(new URL(`../../fixtures/collector/claude-${name}.jsonl`, import.meta.url), 'utf8');
 const cli = fileURLToPath(new URL('../../collector/collect.mjs', import.meta.url));
+const quota = fileURLToPath(new URL('../../collector/quota.mjs', import.meta.url));
 const exec = promisify(execFile);
 const command = 'claude -p ok --model haiku --output-format stream-json --verbose --no-session-persistence';
 
@@ -81,7 +82,7 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(input)}));
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   const run = async (env, ...args) => {
-    try { return { ...(await exec(process.execPath, [cli, ...args], { env })), code: 0 }; }
+    try { return { ...(await exec(process.execPath, [args[0] === 'refresh' ? quota : cli, ...args], { env })), code: 0 }; }
     catch (error) { return { code: error.code, stdout: error.stdout, stderr: error.stderr }; }
   };
 
@@ -111,6 +112,28 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(input)}));
     expect(readFileSync(calls, 'utf8')).toBe('call\n');
     expect(findEntry(readCache(state), 'claude', 'Synthetic Claude')).toMatchObject({ observation: null, lastAttemptAt: expect.any(String) });
     expect(`${first.stdout}${first.stderr}${cached.stdout}${cached.stderr}${readFileSync(path.join(state, 'latest.json'), 'utf8')}`).not.toMatch(/synthetic diagnostic|synthetic-secret|synthetic-unrelated-oauth-value/);
+  });
+
+  it('refreshes only the requested provider locally and enforces 30 minutes atomically', async () => {
+    // Another enabled provider would report a failure if the filter were ignored.
+    writeFileSync(path.join(dir, 'agy'), '#!/bin/sh\nexit 1\n', {mode: 0o700});
+    writeFileSync(env.QUOTA_COLLECTOR_CONFIG, JSON.stringify({
+      accounts: { claude: [{label:'Synthetic Claude'}], antigravity: [{label:'Synthetic agy'}] },
+      dashboardUrl: 'https://quota.example.invalid', tokenFile: 'synthetic-missing-token-file',
+    }));
+    const results = await Promise.all([run(env, 'refresh', 'claude'), run(env, 'refresh', 'claude')]);
+    expect(results.map(r => r.code).sort()).toEqual([0, 20]);
+    expect(results.find(r => r.code === 20).stdout).toContain('reason=min_interval');
+    expect(readFileSync(calls, 'utf8')).toBe('call\n');
+    expect(readCache(state).accounts.map(e => e.provider)).toEqual(['claude']);
+
+    const cached = readCache(state), entry = cached.accounts[0];
+    entry.lastAttemptAt = entry.fetchedAt = new Date(Date.now() - 31 * 60000).toISOString();
+    writeFileSync(path.join(state, 'latest.json'), JSON.stringify(cached));
+    expect((await run(env, 'refresh', 'claude')).code).toBe(0); // earlier than the normal 45-minute interval
+    expect((await run(env, 'refresh', 'claude')).code).toBe(20);
+    expect((await run(env, 'refresh', 'claude', '--force')).code).toBe(0);
+    expect(readFileSync(calls, 'utf8')).toBe('call\n'.repeat(3));
   });
 
   it('uses the same reservation when independent CLI invocations overlap', async () => {

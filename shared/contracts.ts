@@ -1,4 +1,5 @@
 import type { CollectorCard, ResetCredits } from './collector';
+import { NEAR_LIMIT_WARNING_PERCENT } from './quota-alerts';
 export type Unit = 'percent' | 'credits' | 'CNY' | 'USD' | 'tokens' | 'requests';
 export type Source = 'api' | 'manual' | 'extension' | 'collector';
 export type ErrorCode = 'unauthorized' | 'rate_limited' | 'upstream_error' | 'invalid_response' | 'timeout' | 'wrong_key_type';
@@ -27,7 +28,7 @@ export function cardState(p: Provider, now = Date.now()): CardState {
  if (p.snapshot.items.some(i => i.resetAt !== null && Date.parse(i.resetAt) <= now)) return 'reset_due';
  if (isStale(p.snapshot, now) || p.snapshot.items.some(i => i.state === 'stale')) return 'stale';
  const main=p.snapshot.items[0];
- if (p.snapshot.facts.available === false || p.snapshot.items.some(i => i.unit==='percent' && i.amount!==null && Number(i.amount)<20) ||
+ if (p.snapshot.facts.available === false || p.snapshot.items.some(i => i.unit==='percent' && i.amount!==null && Number(i.amount)<=NEAR_LIMIT_WARNING_PERCENT) ||
    (main && main.unit!=='percent' && main.amount!==null && Number(main.amount)<=0)) return 'warning';
  return 'healthy';
 }

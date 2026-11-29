@@ -36,15 +36,20 @@ export async function observe(target, { providers, signal, env, cwd, now = Date.
   }
 }
 
-/** Reserve the attempt before starting a costly CLI, even when another process is reading. */
+/** Record the attempt before starting the CLI. Scheduled reads and refreshes share the lock. */
 export async function collectAccount(config, dir, target, options) {
   const { provider, account } = target, now = options.now ?? Date.now;
-  const costly = options.providers[provider].minimumSpacingMinutes > 0;
-  if (costly) {
+  const plugin = options.providers[provider];
+  const costly = plugin.minimumSpacingMinutes > 0;
+  const spacing = options.refresh
+    ? (costly ? plugin.minimumSpacingMinutes : plugin.minIntervalMinutes)
+    : costly || options.scheduled ? interval(config, target, options.providers) : 0;
+  const force = costly && options.force;
+  if (!options.print || costly) {
     const started = now();
     let reserved = false;
     updateEntry(dir, provider, account.label, entry => {
-      if (!options.force && dueIn(entry, interval(config, target, options.providers), started)) return false;
+      if (!force && dueIn(entry, spacing, started)) return false;
       entry.lastAttemptAt = new Date(started).toISOString();
       reserved = true;
     }, started);
@@ -62,10 +67,11 @@ export async function collectAccount(config, dir, target, options) {
 }
 
 async function collectInto(config, dir, due, options) {
-  let failed = 0;
+  let failed = 0, skipped = 0;
   for (const target of due) {
     const observation = await collectAccount(config, dir, target, options);
     if (!observation) {
+      skipped++;
       options.log('collect_skipped', { provider: target.provider, account: target.account.label, reason: 'min_interval' });
     } else if (observation.error) {
       failed++;
@@ -74,7 +80,7 @@ async function collectInto(config, dir, due, options) {
       options.log('collected', { provider: observation.provider, account: observation.account, windows: observation.windows.length });
     }
   }
-  return failed;
+  return { failed, skipped };
 }
 
 /**
@@ -117,11 +123,11 @@ export async function pushPending(dir, config, due, { fetch, sleep, signal, log:
 
 export async function runOnce(config, dir, options) {
   ensureStateDir(dir);
-  const all = targets(config, options.providers);
-  const failed = await collectInto(config, dir, all, options);
+  const all = targets(config, options.providers).filter(t => !options.provider || t.provider === options.provider);
+  const { failed, skipped } = await collectInto(config, dir, all, options);
   const push = options.push ? await pushPending(dir, config, all, options) : { status: 'disabled' };
   if (options.push && !config.dashboardUrl) options.log('push_disabled', { reason: 'no_dashboard_url' });
-  return { failed, push: push.status };
+  return { failed: failed + (options.refresh ? skipped + Number(!all.length) : 0), push: push.status };
 }
 
 export async function runLoop(config, dir, options) {
@@ -139,7 +145,7 @@ export async function runLoop(config, dir, options) {
     try {
       const due = all.filter(t => !remaining(t));
       for (const t of due) attempted.set(t, { lastAttemptAt: new Date(now()).toISOString() });
-      await collectInto(config, dir, due, options);
+      await collectInto(config, dir, due, { ...options, scheduled: true });
       if (options.push) await pushPending(dir, config, all, { ...options, state });
     } catch (error) {
       if (signal.aborted) break;

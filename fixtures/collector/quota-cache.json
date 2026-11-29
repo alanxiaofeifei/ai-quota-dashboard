@@ -1,0 +1,75 @@
+{
+  "version": 2,
+  "updatedAt": "@now",
+  "accounts": [
+    {
+      "provider": "codex",
+      "account": "Synthetic fresh",
+      "observedAt": "@recent",
+      "fetchedAt": "@recent",
+      "lastAttemptAt": "@recent",
+      "lastError": null,
+      "observation": {
+        "provider": "codex",
+        "account": "Synthetic fresh",
+        "observedAt": "@recent",
+        "plan": "pro",
+        "windows": [
+          {"id":"five_hour","label":"Synthetic ignored label","remainingPercent":10,"resetsAt":"@reset","state":"ok"},
+          {"id":"weekly","label":"Synthetic ignored label","remainingPercent":20,"resetsAt":"@reset","state":"ok"}
+        ],
+        "resetCredits": {
+          "availableCount": 3,
+          "credits": [
+            {"title":"SYNTHETIC_UNPROJECTED_TITLE","status":"available","grantedAt":null,"expiresAt":"@credit"},
+            {"title":null,"status":"available","grantedAt":null,"expiresAt":"@old"},
+            {"title":null,"status":"available","grantedAt":null}
+          ]
+        }
+      }
+    },
+    {
+      "provider": "claude",
+      "account": "Synthetic partial",
+      "observedAt": "@recent",
+      "fetchedAt": "@recent",
+      "lastAttemptAt": "@recent",
+      "lastError": null,
+      "observation": {
+        "provider": "claude",
+        "account": "Synthetic partial",
+        "observedAt": "@recent",
+        "windows": [
+          {"id":"five_hour","label":"Synthetic ignored label","remainingPercent":0,"resetsAt":"@reset","state":"ok"},
+          {"id":"weekly","label":"Synthetic ignored label","remainingPercent":100,"resetsAt":"@reset","state":"stale","observedAt":"@old"},
+          {"id":"weekly_opus","label":"Synthetic ignored label","remainingPercent":null,"resetsAt":null,"state":"unknown"}
+        ]
+      }
+    },
+    {
+      "provider": "antigravity",
+      "account": "Synthetic stale",
+      "observedAt": "@old",
+      "fetchedAt": "@old",
+      "lastAttemptAt": "@old",
+      "lastError": null,
+      "observation": {
+        "provider": "antigravity",
+        "account": "Synthetic stale",
+        "observedAt": "@old",
+        "windows": [
+          {"id":"gemini_weekly","label":"Synthetic ignored label","remainingPercent":19,"resetsAt":"@reset","state":"ok"},
+          {"id":"gemini_five_hour","label":"Synthetic ignored label","remainingPercent":null,"resetsAt":null,"state":"disabled"}
+        ]
+      }
+    },
+    {
+      "provider": "codex",
+      "account": "Synthetic failed",
+      "observedAt": null,
+      "lastError": {"code":"login_required","at":"@recent"},
+      "lastAttemptAt": "@recent",
+      "observation": null
+    }
+  ]
+}
