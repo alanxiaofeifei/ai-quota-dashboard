@@ -1,0 +1,25 @@
+{
+  "checks": [
+    "13 demo cards render",
+    "1280px dark: top panel, larger type, severity text and colors, ≥4.5:1 contrast, 2 column(s), ISO title",
+    "1280px light: top panel, larger type, severity text and colors, ≥4.5:1 contrast, 2 column(s), ISO title",
+    "attention filter shows eight attention cards",
+    "collector windows, severity order, reset credits and card badges render",
+    "English toggle persists",
+    "light theme persists",
+    "demo key test rejected and input cleared",
+    "Escape closes dialog",
+    "manual drawer and extension paste input render",
+    "390px dark: top panel, larger type, severity text and colors, ≥4.5:1 contrast, 1 column(s), ISO title",
+    "390x844-dark: single column, no horizontal overflow, 44px actions, sticky attention count, credits and native dialogs",
+    "390px light: top panel, larger type, severity text and colors, ≥4.5:1 contrast, 1 column(s), ISO title",
+    "390x844-light: single column, no horizontal overflow, 44px actions, sticky attention count, credits and native dialogs",
+    "768px dark: top panel, larger type, severity text and colors, ≥4.5:1 contrast, 1 column(s), ISO title",
+    "768x1024-dark: single column, no horizontal overflow, 44px actions, sticky attention count, credits and native dialogs",
+    "768px light: top panel, larger type, severity text and colors, ≥4.5:1 contrast, 1 column(s), ISO title",
+    "768x1024-light: single column, no horizontal overflow, 44px actions, sticky attention count, credits and native dialogs",
+    "Settings validates HOME, shows safely quoted manual sign-in steps, and confirms disable, re-enable and removal",
+    "no page errors or external page requests"
+  ],
+  "errors": []
+}

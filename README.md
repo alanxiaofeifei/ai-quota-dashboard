@@ -14,7 +14,7 @@ npm run build
 npx wrangler dev --local --var AUTH_MODE:demo
 ```
 
-打开命令输出的本机地址。演示包含 13 张合成卡片（含两张采集器卡片）及正常、低额度、重置待确认、过期、接口异常保留记录、未配置等状态；所有写操作拒绝保存，绝不调用供应商接口。不要把 demo 当成真实账户额度。
+打开命令输出的本机地址。演示包含 13 张合成卡片（含两张采集器卡片）及正常、低额度、重置待确认、过期、接口异常保留记录、未配置等状态；可在「设置」查看合成采集账号。所有写操作拒绝保存，绝不调用供应商接口。不要把 demo 当成真实账户额度。
 
 `npm run dev` 默认关闭身份入口，须通过本地变量显式设置 `AUTH_MODE`；建议按上述命令启动演示。`/healthz` 仅用于存活检查；未配置 AUTH_MODE 的其他入口返回 503。
 
@@ -86,7 +86,7 @@ npx wrangler dev --local --var AUTH_MODE:demo
 
 工具栏或 Alt+Q 打开约 400 × 600 的摘要，内部滚动；「打开独立小窗口」或 Ctrl+Shift+9 打开默认 440 × 640、可调整大小的同布局窗口。快捷键在 `chrome://extensions/shortcuts` 修改。Chrome 必须运行，小窗口不置顶；Windows 托盘伴侣目前仅有 [Issue #12 设计](docs/tray-plan.md)。
 
-自建者需应用 D1 **0001、0002、0003**；沿用加密主密钥和现有绑定。Cloudflare Access 仅为 **`/api/ext/*`** 配置 Bypass，其余 API、HTML 和静态资源继续保护。扩展入口始终单独校验设备令牌，不能使用 Access JWT 代替。协议与兼容性见 [技术说明](docs/extension.md)。
+自建者需应用 D1 **0001、0002、0003、0004**；沿用加密主密钥和现有绑定。Cloudflare Access 仅为 **`/api/ext/*`** 配置 Bypass，其余 API、HTML 和静态资源继续保护。扩展入口始终单独校验设备令牌，不能使用 Access JWT 代替。协议与兼容性见 [技术说明](docs/extension.md)。
 
 OpenRouter 的账户 API 余额只来自 Management Key 的 `/credits`；普通 Key 预算单独显示。未取得账户余额时明确提示「账户余额需要 Management Key」，提供创建链接；也能授权读取 [官方 Credits 页](https://openrouter.ai/settings/credits) 的 Total Credits Available。可用 API 余额优先，页面余额为后备，标明来源。Gemini 主入口为 [AI Studio 用量](https://aistudio.google.com/usage)，展示 requests / tokens 用量，不把它们当成余额。
 
@@ -102,11 +102,12 @@ collector/ensure-running.sh             # 后台常驻（可放进 @reboot / 每
 
 看板自动建立「采集器」卡片：各窗口剩余百分比、重置倒计时、套餐、重置券张数与最近过期时间，72 小时内过期会进入「需要关注」。`GET /api/ext/summary` 同时返回这些字段供 Agent 读取。配置、缓存格式、多账户与排错见 [采集器说明](docs/collector.md)。同机 Agent 可用 `quota check` 判断能否启动任务，其他机器可读设备摘要。[Agent 额度查询指南](docs/agent-quota.md)
 
-Claude Code 每次采集发送一条简短 Haiku 请求，默认每 45 分钟一次，最低 30 分钟。`--once` 和 `--print` 也遵守此间隔。已有配置可在 `accounts.claude` 添加账户。第二个 Google 账户可按 [独立 HOME 登录步骤](docs/collector.md#agy-login) 接入 Antigravity。
+Claude Code 每次采集发送一条简短 Haiku 请求，默认每 45 分钟一次，最低 30 分钟。`--once` 和 `--print` 也遵守此间隔。在看板「设置 → 账号管理」添加、停用和移除采集账号。Antigravity 的每个账号用 [独立 HOME 登录](docs/collector.md#agy-login)。Codex 和 Claude Code 各使用一个当前 CLI 登录，CLI 提供邮箱时只在 Access 总览和设置中显示。
 
-手机和平板（≤768 px）使用单列卡片和固定在顶部的「需要关注」计数。以下为本地演示的合成数据截图。
+「需要关注」位于看板顶部，手机和平板（≤768 px）采用单列。以下是合成数据预览。
 
-[390 × 844 深色](docs/images/mobile/demo-mobile-390x844-dark.png) · [亮色](docs/images/mobile/demo-mobile-390x844-light.png) · [768 × 1024 深色](docs/images/mobile/demo-mobile-768x1024-dark.png) · [亮色](docs/images/mobile/demo-mobile-768x1024-light.png)
+- 桌面 · [需要关注](docs/images/p4/attention-1280x900-dark.png) · [账号管理](docs/images/p4/settings-1280x900-dark.png)
+- 手机 · [需要关注](docs/images/p4/attention-390x844-light.png) · [账号管理](docs/images/p4/settings-390x844-light.png)
 
 ## 平台覆盖
 

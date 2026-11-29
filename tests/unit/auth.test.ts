@@ -52,3 +52,93 @@ describe('Worker auth boundaries',()=>{
   expect(fetch).not.toHaveBeenCalled();
  });
 });
+
+describe('Access collector Settings and private identity',()=>{
+ it('manages two accounts, strictly projects the roster, and keeps soft-removed snapshots',async()=>{
+  const {database}=await import('./fake-d1');
+  const env:Env={...config(),AUTH_MODE:'access',DB:database(),ASSETS:{} as Fetcher};
+  mockKeys();
+  const jwt=await token(env as ReturnType<typeof config>);
+  const origin='https://quota.test';
+  const settings='/api/collector-accounts', overview='/api/overview';
+  const owner=(path:string, body?:unknown, from=origin)=>worker.fetch(new Request(origin+path,{
+   method:body===undefined?'GET':'POST',headers:{'Cf-Access-Jwt-Assertion':jwt,...(body===undefined?{}:{Origin:from,'Content-Type':'application/json'})},
+   ...(body===undefined?{}:{body:JSON.stringify(body)}),
+  }),env);
+  const {code}=await (await owner('/api/extension',{action:'pair',name:'Synthetic collector'})).json<{code:string}>();
+  const bearer=JSON.parse(Buffer.from(code.slice(5),'base64url').toString()).token;
+  const device=(path:string, body?:unknown, from?:string)=>worker.fetch(new Request(origin+'/api/ext/'+path,{
+   method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${bearer}`,...(from?{Origin:from}:{}),...(body===undefined?{}:{'Content-Type':'application/json'})},
+   ...(body===undefined?{}:{body:JSON.stringify(body)}),
+  }),env);
+  expect((await device('collector-accounts')).status).toBe(200);
+  expect(await (await device('collector-accounts')).json()).toEqual({configured:false,accounts:[]});
+  expect((await device('collector-accounts',undefined,'https://elsewhere.invalid')).status).toBe(403);
+  for(const path of [settings,overview,'/settings']){
+   expect((await worker.fetch(new Request(origin+path,{headers:{Authorization:`Bearer ${bearer}`}}),env)).status).toBe(401);
+  }
+  expect((await owner('/api/ext/collector-accounts')).status).toBe(401);
+  const first={action:'add',provider:'antigravity',label:'Synthetic personal',home:'~/.agy-personal'};
+  const second={...first,label:'Synthetic work',home:'/home/synthetic/.agy-work'};
+  expect((await owner(settings,first,'https://elsewhere.invalid')).status).toBe(403);
+  const added=await owner(settings,first);
+  expect(added.status).toBe(201);
+  const {id}=await added.json<{id:string}>();
+  expect((await owner(settings,second)).status).toBe(201);
+  expect((await owner(settings,first)).status).toBe(409);
+  expect((await owner(settings,{...second,label:'different label'})).status).toBe(409);
+  expect((await owner(settings,{...first,label:'third',email:'user@example.com'})).status).toBe(400);
+  for(const home of ['../other','~/../escape','/etc/agy','.', '..','/','~/','~/./nested','~/bad\0path']){
+   expect((await owner(settings,{...first,label:'bad path',home})).status).toBe(400);
+  }
+  const at=new Date(Date.now()-1000).toISOString(), address='second@example.com';
+  const observation={provider:first.provider,account:first.label,accountEmail:address,observedAt:at,
+   windows:[{id:'gemini_weekly',label:'Gemini',state:'ok',remainingPercent:8,resetsAt:null}]};
+  expect((await device('collect',observation)).status).toBe(200);
+  expect((await device('collect',{...observation,account:second.label,accountEmail:null})).status).toBe(200);
+  const listed=await (await owner(settings)).json<{accounts:Record<string,unknown>[]}>();
+  expect(listed.accounts.find(row=>row.id===id)).toMatchObject({provider:first.provider,label:first.label,home:first.home,accountEmail:address,lastObservedAt:at,loginState:'ok'});
+  expect(listed.accounts.find(row=>row.label===second.label)).toMatchObject({accountEmail:null,loginState:'ok'});
+  const cards=await (await owner(overview)).json<{providers:Record<string,unknown>[]}>();
+  expect(cards.providers.find(row=>row.id===id)).toMatchObject({accountLabel:first.label,accountEmail:address});
+  expect(cards.providers.find(row=>row.accountLabel===second.label)).not.toHaveProperty('accountEmail');
+  for(const response of [await device('summary'),await device('collector-accounts'),await device('config'),await owner('/api/refresh',{})]){
+   expect(await response.text()).not.toMatch(/accountEmail|second@example.com|token_hash/);
+  }
+  expect((await owner(settings,{action:'disable',id})).status).toBe(200);
+  const roster=await (await device('collector-accounts')).json<{accounts:Record<string,unknown>[]}>();
+  expect(roster.accounts.find(row=>row.id===id)).toEqual({id,provider:first.provider,label:first.label,home:first.home,enabled:false});
+  expect((await device('collect',observation)).status).toBe(422);
+  expect(await (await owner(overview)).text()).not.toContain(id);
+  expect((await owner(settings,{action:'enable',id})).status).toBe(200);
+  expect(await (await owner(overview)).text()).toContain(address);
+  expect((await device('collect',{provider:first.provider,account:first.label,observedAt:new Date().toISOString(),error:'login_required',windows:[]})).status).toBe(200);
+  expect((await (await owner(settings)).json<{accounts:Record<string,unknown>[]}>()).accounts.find(row=>row.id===id)).toMatchObject({loginState:'login_required'});
+  expect((await owner(settings,{action:'remove',id})).status).toBe(200);
+  expect(await (await device('collector-accounts')).text()).not.toContain(id);
+  expect((await owner(settings,{action:'enable',id})).status).toBe(404);
+  expect((await env.DB.prepare('SELECT observed_at FROM snapshots WHERE provider_id=?').bind(id).first())?.observed_at).toBe(at);
+  expect((await env.DB.prepare('SELECT removed_at FROM collector_accounts WHERE id=?').bind(id).first())?.removed_at).toEqual(expect.any(Number));
+  expect((await device('collect',observation)).status).toBe(422);
+  await env.DB.prepare("UPDATE auth_rate SET hits=60 WHERE id='operator:collector-accounts'").run();
+  expect((await owner(settings,{action:'enable',id})).status).toBe(429);
+ });
+
+ it('prevents the roster and automatic cards from reserving more than the same cap',async()=>{
+  const {database}=await import('./fake-d1');
+  const {changeCollectorAccounts}=await import('../../server/collector-accounts');
+  const {ingestCollect}=await import('../../server/collector');
+  const {MAX_COLLECTOR_CARDS}=await import('../../shared/collector');
+  const db=database(), now=Date.now();
+  const add=(n:number)=>changeCollectorAccounts(db,{action:'add',provider:'antigravity',label:`A${n}`,home:`~/agy-${n}`},now);
+  const obs={provider:'codex',account:'Legacy',observedAt:new Date(now).toISOString(),windows:[],error:'login_required'};
+  await ingestCollect(db,'synthetic',obs,now);
+  await Promise.all(Array.from({length:MAX_COLLECTOR_CARDS-1},(_,n)=>add(n)));
+  await expect(add(30)).rejects.toMatchObject({code:'collector_card_limit'});
+  await expect(ingestCollect(db,'synthetic',{...obs,account:'Other'},now)).rejects.toMatchObject({code:'collector_card_limit'});
+  await expect(ingestCollect(db,'synthetic',{...obs,provider:'antigravity',account:'A0'},now)).resolves.toEqual({accepted:true});
+  expect((await add(0).catch(e=>e)).code).toBe('collector_account_conflict');
+  expect((await changeCollectorAccounts(db,{action:'add',provider:'codex',label:'Legacy'},now)).status).toBe(201);
+  await expect(changeCollectorAccounts(db,{action:'add',provider:'codex',label:'Second'},now)).rejects.toMatchObject({code:'collector_account_conflict'});
+ });
+});

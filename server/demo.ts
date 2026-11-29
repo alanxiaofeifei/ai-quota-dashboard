@@ -1,3 +1,4 @@
+import type { CollectorAccountStatus } from '../shared/collector-accounts';
 import { catalog } from '../shared/catalog';
 import { type Provider, type Snapshot } from '../shared/contracts';
 import { collectorItems, type CollectorProvider, type Observation } from '../shared/collector';
@@ -19,11 +20,22 @@ export function demoProviders(now=Date.now()): Provider[] {
 function demoCollector(provider:'codex'|'antigravity',now:number):Provider {
  const at=(hours:number)=>new Date(now+hours*3600000).toISOString(),observedAt=at(-0.05);
  const window=(id:string,remainingPercent:number|null,hours:number|null,state:'ok'|'disabled'='ok')=>({id,label:id,remainingPercent,resetsAt:hours===null?null:at(hours),state});
- const observation:Observation={provider:provider as CollectorProvider,account:'演示账户',observedAt,plan:provider==='codex'?'pro':null,error:null,
+ const label=provider==='codex'?'演示账户':'个人演示';
+ const observation:Observation={provider:provider as CollectorProvider,account:label,observedAt,plan:provider==='codex'?'pro':null,error:null,
   windows:provider==='codex'?[window('five_hour',10,3),window('weekly',41,90)]:[window('gemini_weekly',58,101),window('gemini_five_hour',87,4),window('claude_gpt_weekly',0,122),window('claude_gpt_five_hour',null,null,'disabled')],
   resetCredits:provider==='codex'?{availableCount:2,credits:[{title:'演示重置券',status:'available',grantedAt:at(-480),expiresAt:at(40)},{title:'演示重置券',status:'available',grantedAt:at(-240),expiresAt:at(400)}]}:null};
  const type=provider==='codex'?'chatgpt':'antigravity';
- return {id:`demo-collector-${provider}`,type,label:provider==='codex'?'Codex':'Antigravity',accountLabel:'演示账户',source:'collector',region:'cn',nextAllowedFetch:0,credentialSlots:[],
-  credential:{configured:false,lastCheckAt:null,lastCheckStatus:'unverified',lastErrorCode:null},collector:{provider,account:'演示账户',error:null,attemptAt:observedAt},
-  snapshot:{accountLabel:'演示账户',items:collectorItems(observation),source:'collector',observedAt,fetchedAt:observedAt,staleAfter:1800,facts:{source:'collector',accountLabel:'演示账户',plan:observation.plan,resetCredits:observation.resetCredits?{...observation.resetCredits,nextExpiresAt:at(40)}:null}}};
+ return {id:`demo-collector-${provider}`,...(provider==='codex'?{accountEmail:'user@example.com'}:{}),type,label:provider==='codex'?'Codex':'Antigravity',accountLabel:label,source:'collector',region:'cn',nextAllowedFetch:0,credentialSlots:[],
+  credential:{configured:false,lastCheckAt:null,lastCheckStatus:'unverified',lastErrorCode:null},collector:{provider,account:label,error:null,attemptAt:observedAt},
+  snapshot:{accountLabel:label,items:collectorItems(observation),source:'collector',observedAt,fetchedAt:observedAt,staleAfter:1800,facts:{source:'collector',accountLabel:label,plan:observation.plan,resetCredits:observation.resetCredits?{...observation.resetCredits,nextExpiresAt:at(40)}:null}}};
+}
+
+export function demoCollectorAccounts(now = Date.now()): {accounts: CollectorAccountStatus[]} {
+ const at = new Date(now - 180000).toISOString();
+ return {accounts: [
+  {id:'demo-collector-codex',provider:'codex',label:'演示账户',home:null,enabled:true,accountEmail:'user@example.com',lastObservedAt:at,loginState:'ok'},
+  {id:'demo-collector-claude',provider:'claude',label:'演示账户',home:null,enabled:false,accountEmail:null,lastObservedAt:null,loginState:'never'},
+  {id:'demo-collector-antigravity',provider:'antigravity',label:'个人演示',home:'~/.agy-personal',enabled:true,accountEmail:null,lastObservedAt:at,loginState:'ok'},
+  {id:'demo-collector-antigravity-second',provider:'antigravity',label:'工作演示',home:'~/.agy-work',enabled:true,accountEmail:null,lastObservedAt:at,loginState:'login_required'},
+ ]};
 }

@@ -5,6 +5,7 @@ import { InputError, object, only } from '../shared/contracts';
 import { defaultSources, parseDefaultInterval, parseIngest, parseSource, type Device, type SyncSource, type SyncStatus } from '../shared/extension';
 import { base64, boundedText } from './security';
 import { overview, snapshotStatement } from './db';
+import { deviceCollectorAccounts } from './collector-accounts';
 import { ingestCollect } from './collector';
 import { collectorTargets, resetCreditView } from '../shared/collector';
 import type { Provider } from '../shared/contracts';
@@ -98,6 +99,7 @@ export async function handleExtension(request:Request,env:Env):Promise<Response>
  if(!rate||rate.hits>120)return json({error:'rate_limited'},429,{'Retry-After':'60'});
  const path=new URL(request.url).pathname;
  if(request.method==='GET'&&path==='/api/ext/config'){const {sources,defaultIntervalMinutes}=await syncConfig(env.DB);return json({sources,defaultIntervalMinutes})}
+ if(request.method==='GET'&&path==='/api/ext/collector-accounts')return json(await deviceCollectorAccounts(env.DB));
  if(request.method==='GET'&&path==='/api/ext/summary')return json(await extensionSummary(env.DB,now));
  if(request.method!=='POST')return json({error:'not_found'},404);
  if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get('Content-Type')??''))throw new InputError('json_required',415);

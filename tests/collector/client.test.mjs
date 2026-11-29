@@ -81,23 +81,25 @@ describe('cache', () => {
     recordSuccess(state, observation('2030-01-01T00:10:00.000Z'));
     expect(statSync(path.join(state, 'latest.json')).mode & 0o777).toBe(0o600);
     expect(readdirSync(state)).toEqual(['latest.json']);
-    expect(readCache(state)).toMatchObject({ version: 2, accounts: [{ provider: 'codex', account: 'A', observedAt: '2030-01-01T00:10:00.000Z' }] });
+    expect(readCache(state)).toMatchObject({ version: 3, accounts: [{ provider: 'codex', account: 'A', observedAt: '2030-01-01T00:10:00.000Z' }] });
   });
-  it('loads both v1 window shapes and persists v2 on the next locked update', () => {
+  it('loads both v1 window shapes and persists v3 on the next locked update', () => {
     const file = path.join(dir, 'latest.json'), reading = observation();
     const entries = [
       { provider: 'codex', account: 'A', observation: reading, observedAt: reading.observedAt, fetchedAt: reading.observedAt, lastAttemptAt: reading.observedAt, lastError: null, pushed: null },
       { provider: 'codex', account: 'B', observation: { ...reading, account: 'B', windows: [{ ...reading.windows[0], state: 'stale', observedAt: '2029-12-31T23:00:00.000Z' }] }, observedAt: reading.observedAt, fetchedAt: reading.observedAt, lastAttemptAt: reading.observedAt, lastError: { code: 'timeout', at: reading.observedAt }, pushed: { origin, observedAt: reading.observedAt } },
     ];
-    const v1 = { version: 1, updatedAt: reading.observedAt, accounts: entries };
-    writeFileSync(file, JSON.stringify(v1), { mode: 0o600 });
-    expect(readCache(dir)).toEqual({ ...v1, version: 2 });
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(v1);
+    for (const version of [1,2]) {
+      const legacy = { version, updatedAt: reading.observedAt, accounts: entries };
+      writeFileSync(file, JSON.stringify(legacy), { mode: 0o600 });
+      expect(readCache(dir)).toEqual({ ...legacy, version: 3 });
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(legacy);
+    }
 
     const next = '2030-01-01T00:10:00.000Z';
     recordFailure(dir, 'codex', 'A', 'timeout', Date.parse(next));
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
-      version: 2, updatedAt: next,
+      version: 3, updatedAt: next,
       accounts: [{ ...entries[0], lastAttemptAt: next, lastError: { code: 'timeout', at: next } }, entries[1]],
     });
   });
@@ -180,7 +182,7 @@ describe('collect and push cycle', () => {
   const reading = remaining => async () => ({ plan: null, windows: observation(undefined, remaining).windows, resetCredits: null });
   const failing = async () => { throw new CollectError('timeout'); };
   const options = (extra = {}) => ({ log, push: true, signal: new AbortController().signal, sleep: async () => {}, ...extra });
-  const bodies = fetch => fetch.mock.calls.map(c => JSON.parse(c[1].body));
+  const bodies = fetch => fetch.mock.calls.filter(c => c[1].method === 'POST').map(c => JSON.parse(c[1].body));
   let clock;
   beforeEach(() => { lines.length = 0; clock = Date.parse('2030-01-01T00:00:00Z'); });
   const now = () => clock;
@@ -198,7 +200,7 @@ describe('collect and push cycle', () => {
       { provider: 'codex', account: 'A', observedAt: new Date(clock).toISOString(), windows: [], error: 'timeout' },
     ]);
     await pushPending(dir, config(), [{ provider: 'codex', account: { label: 'A' } }], options({ fetch: online }));
-    expect(online).toHaveBeenCalledTimes(2);
+    expect(online).toHaveBeenCalledTimes(3);
     expect(lines.join('\n')).not.toContain(token);
     expect(readFileSync(path.join(dir, 'latest.json'), 'utf8')).not.toContain(token);
   });
@@ -215,11 +217,13 @@ describe('collect and push cycle', () => {
     expect(await pushPending(dir, open, target, options({ fetch: limited, now }))).toEqual({ status: 'unauthorized' });
     expect(limited).toHaveBeenCalledTimes(1);
   });
-  it('--no-push and a missing dashboard never touch the network', async () => {
-    const fetch = vi.fn();
+  it('--no-push only reads the roster, and a missing dashboard never touches the network', async () => {
+    const fetch = vi.fn(async () => Response.json({configured:false, accounts:[]}));
     await runOnce(config(), dir, options({ providers: plugin(reading(1)), fetch, push: false }));
     await runOnce({ ...config(), dashboardUrl: null }, dir, options({ providers: plugin(reading(1)), fetch }));
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toBe(`${origin}/api/ext/collector-accounts`);
+    expect(fetch.mock.calls[0][1].body).toBeUndefined();
   });
   it('respects a provider minimum spacing using the cache timestamp', async () => {
     const collect = vi.fn(reading(5));
@@ -267,7 +271,7 @@ describe('collect and push cycle', () => {
       clock += ms;
       if (waits.length === 3) controller.abort();
     };
-    await runLoop(config(), dir, options({ providers: plugin(collect), push: false, signal: controller.signal, wait, now }));
+    await runLoop({ ...config(), dashboardUrl: null }, dir, options({ providers: plugin(collect), push: false, signal: controller.signal, wait, now }));
     expect(collect).toHaveBeenCalledTimes(3);
     expect(waits).toEqual([600000, 600000, 600000]);
     expect(findEntry(readCache(dir), 'codex', 'A').observation.windows[0].remainingPercent).toBe(5);

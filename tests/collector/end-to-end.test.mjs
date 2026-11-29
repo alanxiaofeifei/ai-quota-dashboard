@@ -92,7 +92,7 @@ if (isolated && fs.existsSync(home + '/signed-out')) {
     const result = await runOnce(config, state, options);
     expect(result).toEqual({ failed: 0, push: 'ok' });
     // A server-side client: no browser Origin, which the ext guard requires.
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(5);
     expect(seen.every(headers => headers.get('Origin') === null)).toBe(true);
     const cards = await overview(env.DB);
     expect(cards.map(c => c.type).sort()).toEqual(['antigravity', 'antigravity', 'chatgpt', 'claude']);

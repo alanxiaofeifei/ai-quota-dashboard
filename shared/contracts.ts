@@ -11,11 +11,11 @@ export interface QuotaItem {
  observedAt?: string;
 }
 export interface Snapshot {accountLabel?:string;items: QuotaItem[]; source: Source; observedAt: string; fetchedAt: string; staleAfter: number; facts: Facts}
-export interface Facts {accountLabel?:string;available?: boolean | null; freeTier?: boolean | null; keyUnlimited?: boolean; limitReset?: 'daily' | 'weekly' | 'monthly' | null; source?: 'collector'; plan?: string | null; resetCredits?: ResetCredits | null}
+export interface Facts {accountLabel?:string;accountEmail?:string;available?: boolean | null; freeTier?: boolean | null; keyUnlimited?: boolean; limitReset?: 'daily' | 'weekly' | 'monthly' | null; source?: 'collector'; plan?: string | null; resetCredits?: ResetCredits | null}
 export interface CredentialStatus {configured: boolean; lastCheckAt: number | null; lastCheckStatus: string; lastErrorCode: ErrorCode | null}
 export interface Provider {
  id: string; type: string; label: string; accountLabel?:string; usageUrl?:string; source: Source; region: string; nextAllowedFetch: number;
- credentialSlots?: string[]; credential: CredentialStatus; snapshot: Snapshot | null; collector?: CollectorCard;
+ accountEmail?: string; credentialSlots?: string[]; credential: CredentialStatus; snapshot: Snapshot | null; collector?: CollectorCard;
 }
 export type CardState = 'healthy' | 'warning' | 'reset_due' | 'stale' | 'error_with_cache' | 'error' | 'unconfigured';
 export const staleDefaults = {api: 3600, extension: 900, manual: 86400};

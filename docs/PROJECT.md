@@ -22,4 +22,6 @@ Phase 2：密码登录、组织管理员账单接口、AK/SK 云账户签名接�
 
 ## 无头采集器
 
-`collector/`（零依赖 Node ESM）在 Linux 机器上读取 CLI 自带的额度命令：`providers/<name>.mjs` 为插件，`lib/` 负责配置、缓存、单实例锁、推送与调度。`server/collector.ts` 处理 `POST /api/ext/collect`，按 (provider, 账户标签) 派生固定卡片 id，复用 providers / snapshots / facts_json，**没有新迁移**；采集状态存在 `providers.config_json.collector`，采集器设备在 `meta` 中标记，使其心跳不掩盖浏览器扩展离线。`shared/collector.ts` 是服务端与界面的契约（严格解析、重置券实时视图、72 小时提醒常量），采集器侧常量由契约测试对齐。详见 [采集器说明](collector.md)。
+`collector/`（零依赖 Node ESM）在 Linux 机器上读取 CLI 自带的额度命令：`providers/<name>.mjs` 为插件，`lib/` 负责配置、缓存、单实例锁、推送与调度。`server/collector.ts` 处理 `POST /api/ext/collect`，按 (provider, 账户标签) 派生固定卡片 id，复用 providers / snapshots / facts_json；采集状态存在 `providers.config_json.collector`，采集器设备在 `meta` 中标记，使其心跳不掩盖浏览器扩展离线。`shared/collector.ts` 是服务端与界面的契约（严格解析、重置券实时视图、72 小时提醒常量），采集器侧常量由契约测试对齐。详见 [采集器说明](collector.md)。
+
+迁移 `0004_collector_accounts.sql` 新增采集账号名单。Access 设置管理名单，设备令牌可读账号配置。有效邮箱跟随成功快照，仅在 Access 总览和设置响应中投影。

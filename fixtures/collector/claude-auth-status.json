@@ -1,0 +1,5 @@
+{
+  "current": {"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "analyticsDisabled": false, "consoleProfileSignInOffered": false},
+  "future": {"loggedIn": true, "email": "user@example.com"},
+  "signedOut": {"loggedIn": false}
+}

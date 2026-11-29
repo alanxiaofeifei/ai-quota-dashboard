@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { ensureStateDir, findEntry, readCache, stateDir } from './lib/cache.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { acquireLock, isLocked } from './lib/lock.mjs';
+import { collectorAccounts } from './lib/roster.mjs';
 import { pair } from './lib/pair.mjs';
 import { collectAccount, log, runLoop, runOnce, targets } from './lib/runner.mjs';
 import { providers } from './providers/index.mjs';
@@ -69,7 +70,8 @@ export async function main(args, env = process.env, overrides = {}) {
     if (mode === 'print') {
       ensureStateDir(dir);
       const output = [];
-      for (const target of targets(config, plugins)) {
+      const accounts = await collectorAccounts(config, dir, { ...options, cachedOnly: true });
+      for (const target of targets({ ...config, accounts }, plugins)) {
         const observation = await collectAccount(config, dir, target, { ...options, print: true });
         if (observation) {
           output.push(observation);
@@ -87,7 +89,7 @@ export async function main(args, env = process.env, overrides = {}) {
           });
         }
       }
-      console.log(JSON.stringify(output, null, 2));
+      console.log(JSON.stringify(output.map(({ accountEmail: _private, ...reading }) => reading), null, 2));
       return output.some(o => o.error) ? 1 : 0;
     }
     if (mode === 'once') {

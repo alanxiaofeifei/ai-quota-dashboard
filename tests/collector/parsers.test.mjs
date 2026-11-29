@@ -85,21 +85,29 @@ describe('CLI processes (fake CLIs)', () => {
     const fake = script(source);
     try { return await provider.collect({ command: fake.command, args: fake.args, ...options }); } finally { rmSync(fake.dir, { recursive: true, force: true }); }
   };
-  // Answers only in the documented order: initialize → initialized → rateLimits/read.
-  const appServer = reply => `
+  // Account lookup and rate limits both follow the initialized notification.
+  const appServer = (reply, account = fixture('codex-account.json')) => `
     import { createInterface } from 'node:readline';
     let stage = 0;
     createInterface({ input: process.stdin }).on('line', line => {
       const m = JSON.parse(line);
       if (stage === 0 && m.method === 'initialize' && m.params.clientInfo.name === 'quota-collector') { stage = 1; console.log(JSON.stringify({ method: 'synthetic/notification', params: {} })); console.log(JSON.stringify({ id: m.id, result: {} })); }
       else if (stage === 1 && m.method === 'initialized') stage = 2;
-      else if (stage === 2 && m.method === 'account/rateLimits/read' && m.params === null) console.log(JSON.stringify({ id: m.id, ...${JSON.stringify(reply)} }));
+      else if (stage === 2 && m.method === 'account/read' && m.params.refreshToken === false) {
+        stage = 3;
+        console.log(JSON.stringify({ id: m.id, result: ${JSON.stringify(account)} }));
+      } else if (stage === 3 && m.method === 'account/rateLimits/read' && m.params === null) console.log(JSON.stringify({ id: m.id, ...${JSON.stringify(reply)} }));
     });
     setInterval(() => {}, 1000);`;
 
   it('performs the app-server handshake and stops the child', async () => {
     const result = await run(codex, appServer({ result: limits() }), { timeoutMs: 5000 });
     expect(result.windows).toHaveLength(2);
+    expect(result.accountEmail).toBe('user@example.com');
+    for (const account of [{type:'chatgpt',email:null},{type:'apiKey',email:'user@example.com'},null]) {
+      const parsed = await run(codex, appServer({ result: limits() }, {account}), { timeoutMs: 5000 });
+      expect(parsed).not.toHaveProperty('accountEmail');
+    }
   });
   it('maps failures to fixed codes without upstream text', async () => {
     const failure = await run(codex, appServer({ error: { message: 'SYNTHETIC-PRIVATE 401 Unauthorized' } }), { timeoutMs: 5000 }).catch(e => e);
