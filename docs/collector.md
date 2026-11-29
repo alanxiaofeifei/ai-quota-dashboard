@@ -26,7 +26,7 @@ Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包�
 
 ## 安装与配对
 
-1. 取得本仓库代码（只需 `collector/` 目录，无需 `npm ci`）。
+1. 取得本仓库代码（采集器位于 `collector/`，`quota` 另外使用 `shared/`，无需 `npm ci`）。
 2. 在看板点「连接浏览器扩展」→ 创建一个 **专用于采集器的** 配对码（不要与浏览器扩展共用，否则会影响「扩展离线」判断，也无法单独撤销）。
 3. 在采集机上不回显地粘贴配对码：
 
@@ -95,13 +95,15 @@ Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包�
 
 | 命令 | 作用 |
 | --- | --- |
-| `--once` | 采集到期账户、写缓存、推送。此次任一读取或推送失败时退出码 1 |
+| `--once` | 采集账户、写缓存、推送。Claude 遵守配置间隔，`--provider <name>` 可限定服务商。此次任一读取或推送失败时退出码 1 |
 | `--loop` | 常驻，按各 provider 间隔读取；单实例 |
 | `--print` | 向标准输出打印归一化 JSON，不推送。Claude 在间隔内使用缓存，到期后采集并写缓存 |
 | `--force` | 搭配 `--once` / `--print`，跳过 Claude 间隔 |
 | `--no-push` | 搭配 `--once` / `--loop`，只更新本机缓存 |
 | `--pair` | 从标准输入读配对码 |
 | `--is-running` | loop 在运行则退出码 0，否则 1 |
+
+本机 Agent 使用 [`quota` 命令](agent-quota.md) 查询缓存和执行门禁。`quota refresh [provider]` 使用采集器 `--once --no-push --refresh`，指定服务商时加 `--provider`。手动刷新在锁内核查最短间隔：Codex / Antigravity 5 分钟，Claude 30 分钟。仅显式 `quota refresh --force` 会跳过 Claude 的限制。
 
 后台运行（`setsid nohup`，日志写到状态目录的 `collector.log`，超过 5 MiB 在下次启动时轮转一份；已有日志会收紧到 0600，日志是符号链接或不属于当前用户时拒绝启动）：
 
@@ -156,7 +158,7 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
 
 ## 本机缓存
 
-`~/.local/state/quota-collector/latest.json`（目录 0700、文件 0600、原子替换；可用 `QUOTA_COLLECTOR_STATE_DIR` 改目录）。供后续 `quota` CLI 读取，格式带版本号：
+`~/.local/state/quota-collector/latest.json`（目录 0700、文件 0600、原子替换；可用 `QUOTA_COLLECTOR_STATE_DIR` 改目录）。供 `quota` CLI 读取，格式带版本号：
 
 ```jsonc
 { "version": 2, "updatedAt": "…", "accounts": [ {
@@ -185,7 +187,7 @@ v2 的窗口可用 `state: "stale"` 并带原始 `observedAt`。读取 v1 时在
 - 每个 provider + 账户自动建立一张专用卡片（Codex 归入 `chatgpt` 类型，Antigravity 为 `antigravity` 类型，Claude 归入 `claude`），来源标记「采集器」。**不会接管** 已有的手动或扩展卡片，浏览器扩展也不会自动给采集器卡片添加来源。最多 16 张。
 - 过期阈值固定：Codex / Antigravity 30 分钟，Claude 2 小时。
 - 采集失败时保留上次成功数值并显示原因。早于现有记录的观测返回 409；若手动给采集器卡片添加了扩展来源，较旧的页面读数返回 409、不记为同步成功（较新的会覆盖，直到下一次采集）。采集值仍在显示时，摘要按采集器的过期阈值判断，不受扩展来源间隔影响。
-- 任一可用重置券在 72 小时内过期（含）时，卡片显示「重置券即将过期」并进入顶部「需要关注」；已过期的券不计入张数。
+- 顶部「需要关注」和卡片徽标显示窗口余量偏低或用尽、重置券到期、采集过期、离线和登录提示。看板、设备摘要、本机 CLI 共用 [告警阈值](agent-quota.md#告警阈值)。已过期的券不计入张数。
 
 ## 故障排除
 

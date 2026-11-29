@@ -100,9 +100,13 @@ node collector/collect.mjs --print      # 本机核对读数，不推送
 collector/ensure-running.sh             # 后台常驻（可放进 @reboot / 每 5 分钟的 cron）
 ```
 
-看板自动建立「采集器」卡片：各窗口剩余百分比、重置倒计时、套餐、重置券张数与最近过期时间，72 小时内过期会进入「需要关注」。`GET /api/ext/summary` 同时返回这些字段供 Agent 读取。配置、缓存格式、多账户与排错见 [采集器说明](docs/collector.md)。
+看板自动建立「采集器」卡片：各窗口剩余百分比、重置倒计时、套餐、重置券张数与最近过期时间，72 小时内过期会进入「需要关注」。`GET /api/ext/summary` 同时返回这些字段供 Agent 读取。配置、缓存格式、多账户与排错见 [采集器说明](docs/collector.md)。同机 Agent 可用 `quota check` 判断能否启动任务，其他机器可读设备摘要。[Agent 额度查询指南](docs/agent-quota.md)
 
 Claude Code 每次采集发送一条简短 Haiku 请求，默认每 45 分钟一次，最低 30 分钟。`--once` 和 `--print` 也遵守此间隔。已有配置可在 `accounts.claude` 添加账户。第二个 Google 账户可按 [独立 HOME 登录步骤](docs/collector.md#agy-login) 接入 Antigravity。
+
+手机和平板（≤768 px）使用单列卡片和固定在顶部的「需要关注」计数。以下为本地演示的合成数据截图。
+
+[390 × 844 深色](docs/images/mobile/demo-mobile-390x844-dark.png) · [亮色](docs/images/mobile/demo-mobile-390x844-light.png) · [768 × 1024 深色](docs/images/mobile/demo-mobile-768x1024-dark.png) · [亮色](docs/images/mobile/demo-mobile-768x1024-light.png)
 
 ## 平台覆盖
 
