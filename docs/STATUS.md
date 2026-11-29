@@ -1,4 +1,15 @@
-# 当前检查点 · 采集器第四阶段
+# 当前检查点 · 采集器第五阶段（名单自动登记）
+
+任务入口为 `P5.md`，本地分支 `feat/collector-p5-seed` 基线为第四阶段合并提交 `c285ff2`（[PR #20](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/20)）。
+
+- 新增 `POST /api/ext/collector-accounts`。采集器在 `--loop` 启动和每次推送的 `--once` 时先登记本机 `config.json` 账号，再使用看板名单。登记只增不改：缺失时按 `(provider, label)` 新建并沿用原卡片，已有条目的 HOME、启用状态保持不变，软移除的标签不自动恢复，16 张上限按项返回错误，不删除条目。看板尚未确认的本机账号继续采集，设置里的第一条账号不会再让采集器丢掉原有账号。[自动登记本机账号](collector.md#自动登记本机账号)
+- 增量迁移 `0005_collector_primary_home.sql`：最多一个未移除的 Antigravity 账号不填 HOME，使用采集器主 HOME；其余账号仍需不重复的独立 HOME。设置「添加账号」的 HOME 改为可选，冲突时显示中文说明。
+- 设置重新添加已软移除的标签会恢复该条目（200，重新启用，HOME 留空时沿用原值）。违反现有约束时仍为 409。快照不删除。
+- 私有名单缓存升为 `version: 2`，记录看板已确认的本机标签，可读取 v1。邮箱仍不进入 `/api/ext/*`、`quota --json` 和日志。
+- 本地验收通过 `npm ci`、类型检查、21 个文件 278 项 Vitest、Worker 构建 dry-run、44 项扩展测试、17 项源码清单测试和 `git diff --check`。Chrome 156 对本地 demo 跑 `scripts/smoke-browser.mjs` 22 项检查（含恢复标签和主 HOME 冲突），截图输出在仓库外，未更新 `docs/images/p4/`。
+- 集成者需要应用 0005、发布 Worker、更新采集器并重启 loop，由采集器完成登记。所有者在设置中核对账号列表。旧版 Worker 上登记会失败，此时采集器继续使用本机账号。不要为主 HOME 账号额外登录 Google 账号。本阶段只有本地提交，未推送或部署。
+
+# 此前检查点 · 采集器第四阶段
 
 任务入口为 `P4.md`，本地分支 `feat/collector-p4` 基线为 [第三阶段 PR #19](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/19) 的合并提交 `9fb8a22`。
 
