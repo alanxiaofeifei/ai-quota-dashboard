@@ -12,7 +12,7 @@ export const creditStatuses = ['available', 'redeeming', 'redeemed', 'unknown'] 
 export type CreditStatus = typeof creditStatuses[number];
 
 export interface ResetCredit {title: string | null; status: CreditStatus; grantedAt: string | null; expiresAt: string | null}
-export interface ResetCredits {availableCount: number; nextExpiresAt: string | null; credits: ResetCredit[]}
+export interface ResetCredits {availableCount: number; nextExpiresAt: string | null; credits: ResetCredit[]; moreExpiries?: (string | null)[]}
 export interface CollectorWindow {id: string; label: string; remainingPercent: number | null; resetsAt: string | null; state: WindowState}
 export interface Observation {
  provider: CollectorProvider; account: string; observedAt: string; plan: string | null;
@@ -23,6 +23,10 @@ export interface CollectorCard {provider: CollectorProvider; account: string; er
 /** Reset credits expiring within this window are flagged as "expiring soon" (inclusive). */
 export const RESET_CREDIT_EXPIRY_WARNING_MS = 72 * 3600 * 1000;
 export const MAX_RESET_CREDITS = 20;
+/** Expiry dates of available credits beyond the detail cap, so the count can still age. */
+export const MAX_MORE_EXPIRIES = 200;
+/** An unread window keeps its last value this long: longer than the longest (weekly) window. */
+export const STALE_RETENTION_MS = 8 * 24 * 3600 * 1000;
 /** Upper bound on automatically created cards, so a leaked device token cannot flood the dashboard. */
 export const MAX_COLLECTOR_CARDS = 16;
 
@@ -56,10 +60,12 @@ function text(value: unknown, max: number): string {
 
 function parseResetCredits(value: unknown): Observation['resetCredits'] {
  if (value === null || value === undefined) return null;
- const o = object(value); only(o, ['availableCount', 'credits']);
+ const o = object(value); only(o, ['availableCount', 'credits', 'moreExpiries']);
  if (!Number.isInteger(o.availableCount) || Number(o.availableCount) < 0 || Number(o.availableCount) > 10000) throw new InputError();
  if (!Array.isArray(o.credits) || o.credits.length > MAX_RESET_CREDITS) throw new InputError();
- return {availableCount: Number(o.availableCount), credits: o.credits.map(raw => {
+ const more = o.moreExpiries ?? [];
+ if (!Array.isArray(more) || more.length > MAX_MORE_EXPIRIES) throw new InputError();
+ return {availableCount: Number(o.availableCount), ...(more.length ? {moreExpiries: more.map(optionalDate)} : {}), credits: o.credits.map(raw => {
   const c = object(raw); only(c, ['title', 'status', 'grantedAt', 'expiresAt']);
   if (!creditStatuses.includes(c.status as CreditStatus)) throw new InputError();
   return {title: c.title === null || c.title === undefined ? null : text(c.title, 80), status: c.status as CreditStatus, grantedAt: optionalDate(c.grantedAt), expiresAt: optionalDate(c.expiresAt)};
@@ -95,7 +101,8 @@ export function parseCollect(value: unknown, now = Date.now()): Observation {
   if (percent !== null && (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0 || percent > 100)) throw new InputError();
   // 'ok' requires a number; 'disabled' and 'unknown' must not carry one.
   if ((w.state === 'ok') !== (percent !== null)) throw new InputError();
-  return {id: w.id, label: known[w.id].label, remainingPercent: percent as number | null, resetsAt: optionalDate(w.resetsAt), state: w.state as WindowState};
+  const resetsAt = optionalDate(w.resetsAt);
+  return {id: w.id, label: known[w.id].label, remainingPercent: percent as number | null, resetsAt: w.state === 'disabled' ? null : resetsAt, state: w.state as WindowState};
  });
  // An observation with nothing readable must be sent as an error, keeping the last good values.
  if (!windows.some(w => w.state !== 'unknown')) throw new InputError();
@@ -111,15 +118,35 @@ export function collectorItems(observation: Observation): QuotaItem[] {
 }
 
 /**
- * Live view of reset credits. Credits whose expiry has passed are removed from both the
- * list and the count; `availableCount` may exceed the (provider-capped) detail list.
+ * Items for the new snapshot: a window that is unknown or missing in this read keeps the value of
+ * the earlier collector snapshot as state 'stale' with the time it was really observed.
+ * Explicitly disabled windows stay empty.
+ */
+export function mergeItems(provider: CollectorProvider, items: QuotaItem[], observedAt: string, previous: {items: QuotaItem[]; observedAt: string} | null): QuotaItem[] {
+ const earlier = new Map<string, QuotaItem>();
+ for (const i of previous?.items ?? []) {
+  if (i.amount === null || i.state !== undefined && i.state !== 'stale') continue;
+  const at = i.observedAt ?? previous!.observedAt;
+  if (Date.parse(observedAt) - Date.parse(at) <= STALE_RETENTION_MS) earlier.set(i.id, {...i, state: 'stale', observedAt: at});
+ }
+ return Object.values(collectorTargets[provider].windows).flatMap(({item}) => {
+  const now = items.find(i => i.id === item), kept = !now || now.state === 'unknown' ? earlier.get(item) : undefined;
+  return kept ? [kept] : now ? [now] : [];
+ });
+}
+
+/**
+ * Live view of reset credits. Credits whose expiry has passed are removed from both the list and
+ * the count. `availableCount` may exceed the details the provider gave; `incomplete` says that some
+ * of the count has no known expiry, so it cannot be confirmed as still valid.
  */
 export function resetCreditView(value: ResetCredits | Omit<ResetCredits, 'nextExpiresAt'>, now = Date.now()) {
- const expired = (c: ResetCredit) => c.expiresAt !== null && Date.parse(c.expiresAt) <= now;
- const credits = value.credits.filter(c => !expired(c));
- const lapsed = value.credits.filter(c => c.status === 'available' && expired(c)).length;
- const availableCount = Math.max(0, value.availableCount - lapsed);
- const expiries = availableCount ? credits.filter(c => c.status === 'available' && c.expiresAt !== null).map(c => Date.parse(c.expiresAt!)) : [];
+ const expired = (expiresAt: string | null) => expiresAt !== null && Date.parse(expiresAt) <= now;
+ const credits = value.credits.filter(c => !expired(c.expiresAt));
+ const available = [...value.credits.filter(c => c.status === 'available').map(c => c.expiresAt), ...(value.moreExpiries ?? [])];
+ const live = available.filter(e => !expired(e));
+ const availableCount = Math.max(live.length, value.availableCount - (available.length - live.length));
+ const expiries = live.flatMap(e => e === null ? [] : [Date.parse(e)]);
  const next = expiries.length ? Math.min(...expiries) : null;
- return {availableCount, nextExpiresAt: next === null ? null : new Date(next).toISOString(), expiringSoon: next !== null && next - now <= RESET_CREDIT_EXPIRY_WARNING_MS, credits};
+ return {availableCount, nextExpiresAt: next === null ? null : new Date(next).toISOString(), expiringSoon: next !== null && next - now <= RESET_CREDIT_EXPIRY_WARNING_MS, incomplete: availableCount > live.length, credits};
 }

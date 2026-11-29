@@ -110,15 +110,21 @@ export async function handleExtension(request:Request,env:Env):Promise<Response>
  if(!source)throw new InputError('invalid_source');
  const prev=config.statuses.find(s=>s.sourceId===source.id);if(prev&&Date.parse(prev.observedAt)>Date.parse(ingest.observedAt))throw new InputError('older_observation',409);
  if(ingest.items.some(i=>!(source.parser==='taught'&&source.locators.some(l=>l.id===i.id&&l.unit===i.unit))&&!(source.parser!=='taught'&&presets.find(p=>p.parser===source.parser)?.metrics[i.id]===i.unit)))throw new InputError();
- const statements=[env.DB.prepare(`INSERT INTO extension_status(source_id,device_id,status,observed_at,last_success) VALUES(?,?,?,?,?) ON CONFLICT(source_id) DO UPDATE SET device_id=excluded.device_id,status=excluded.status,observed_at=excluded.observed_at,last_success=CASE WHEN excluded.status='ok' THEN excluded.observed_at ELSE extension_status.last_success END WHERE excluded.observed_at>=extension_status.observed_at`).bind(source.id,device.id,ingest.status,ingest.observedAt,ingest.status==='ok'?ingest.observedAt:null),env.DB.prepare('UPDATE devices SET last_seen=? WHERE id=?').bind(now,device.id)];
+ // A reading older than a collector card's snapshot is refused as a whole, not recorded as a success.
+ const provider=ingest.status==='ok'?(await overview(env.DB)).find(p=>p.id===source.providerId)!:undefined;
+ const guarded=!!provider?.collector;
+ if(guarded&&provider!.snapshot&&provider!.snapshot.observedAt>ingest.observedAt)throw new InputError('older_observation',409);
+ // Repeated inside the transaction, in case a newer snapshot lands after that read.
+ const statements=[env.DB.prepare(`INSERT INTO extension_status(source_id,device_id,status,observed_at,last_success) SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM snapshots WHERE provider_id=? AND observed_at>?) ON CONFLICT(source_id) DO UPDATE SET device_id=excluded.device_id,status=excluded.status,observed_at=excluded.observed_at,last_success=CASE WHEN excluded.status='ok' THEN excluded.observed_at ELSE extension_status.last_success END WHERE excluded.observed_at>=extension_status.observed_at`).bind(source.id,device.id,ingest.status,ingest.observedAt,ingest.status==='ok'?ingest.observedAt:null,guarded?source.providerId:'',ingest.observedAt),env.DB.prepare('UPDATE devices SET last_seen=? WHERE id=?').bind(now,device.id)];
  if(ingest.status==='ok'){
  const snapshot={items:ingest.items.map(i=>({...i,label:source.locators.find(l=>l.id===i.id)?.name??i.id})),facts:{accountLabel:source.accountLabel??'默认账户'},accountLabel:source.accountLabel??'默认账户',source:'extension' as const,observedAt:ingest.observedAt,fetchedAt:new Date(now).toISOString(),staleAfter:source.intervalMinutes*120};
- const provider=(await overview(env.DB)).find(p=>p.id===source.providerId)!;
- if(catalog.find(c=>c.type===provider.type)?.mode==='api')statements.push(env.DB.prepare(`INSERT INTO extension_snapshots(provider_id,snapshot_json,updated_at) VALUES(?,?,?) ON CONFLICT(provider_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at WHERE json_extract(excluded.snapshot_json,'$.observedAt')>=json_extract(extension_snapshots.snapshot_json,'$.observedAt')`).bind(source.providerId,JSON.stringify(snapshot),now));
+ if(catalog.find(c=>c.type===provider!.type)?.mode==='api')statements.push(env.DB.prepare(`INSERT INTO extension_snapshots(provider_id,snapshot_json,updated_at) VALUES(?,?,?) ON CONFLICT(provider_id) DO UPDATE SET snapshot_json=excluded.snapshot_json,updated_at=excluded.updated_at WHERE json_extract(excluded.snapshot_json,'$.observedAt')>=json_extract(extension_snapshots.snapshot_json,'$.observedAt')`).bind(source.providerId,JSON.stringify(snapshot),now));
  else statements.push(snapshotStatement(env.DB,source.providerId,snapshot,now));
  }
 
- await env.DB.batch(statements);return json({accepted:true});
+ const results=await env.DB.batch(statements);
+ if(guarded&&results.at(-1)!.meta.changes!==1)throw new InputError('older_observation',409);
+ return json({accepted:true});
  }
  return json({error:'not_found'},404);
 }
@@ -130,7 +136,8 @@ export async function extensionSummary(db:D1Database,now=Date.now()){
  const sources=config.sources.filter(s=>s.providerId===p.id&&s.enabled);
  const statuses=sources.map(s=>config.statuses.find(st=>st.sourceId===s.id));
  const offline=sources.length>0&&!config.devices.some(d=>!d.collector&&d.revokedAt===null&&now-(d.lastSeen??d.createdAt)<=Math.min(...sources.map(s=>s.intervalMinutes))*120000);
- const stale=!p.snapshot||now-Date.parse(p.snapshot.observedAt)>(sources.length?Math.min(...sources.map(s=>s.intervalMinutes))*120000:p.snapshot.staleAfter*1000)||statuses.some(st=>st&&!st.lastSuccess)||p.snapshot?.source==='extension'&&sources.length>0&&!statuses.some(st=>st?.lastSuccess);
+ // A collector snapshot keeps its own threshold, even with a (slower) browser source attached.
+ const stale=!p.snapshot||now-Date.parse(p.snapshot.observedAt)>(sources.length&&p.snapshot.source!=='collector'?Math.min(...sources.map(s=>s.intervalMinutes))*120000:p.snapshot.staleAfter*1000)||p.snapshot.items.some(i=>i.state==='stale')||statuses.some(st=>st&&!st.lastSuccess)||p.snapshot?.source==='extension'&&sources.length>0&&!statuses.some(st=>st?.lastSuccess);
  const failed=p.collector?.error??null;
  const status=failed==='login_required'||statuses.some(s=>s?.status==='login_required')?'login_required':failed?'error':statuses.some(s=>s?.status==='layout_changed')?'layout_changed':p.credential.lastErrorCode||statuses.some(s=>s&&s.status!=='ok')?'error':offline?'offline':stale?'stale':'ok';
  const primary=p.snapshot?.items[0];
@@ -143,7 +150,7 @@ export async function extensionSummary(db:D1Database,now=Date.now()){
 function collectorSummary(p:Provider,now:number){
  if(!p.collector||p.snapshot?.source!=='collector')return {};
  const table=Object.entries(collectorTargets[p.collector.provider].windows),credits=p.snapshot.facts.resetCredits;
- const windows=p.snapshot.items.flatMap(i=>{const found=table.find(([,w])=>w.item===i.id);return found?[{id:found[0],label:found[1].label,remainingPercent:i.amount===null?null:Number(i.amount),resetsAt:i.resetAt,state:i.state??'ok',needsConfirmation:i.resetAt!==null&&Date.parse(i.resetAt)<=now}]:[]});
+ const windows=p.snapshot.items.flatMap(i=>{const found=table.find(([,w])=>w.item===i.id);return found?[{id:found[0],label:found[1].label,remainingPercent:i.amount===null?null:Number(i.amount),resetsAt:i.resetAt,state:i.state??'ok',...(i.state==='stale'?{observedAt:i.observedAt}:{}),needsConfirmation:i.resetAt!==null&&Date.parse(i.resetAt)<=now}]:[]});
  const view=credits?resetCreditView(credits,now):null;
- return {plan:p.snapshot.facts.plan??null,windows,resetCredits:view?{availableCount:view.availableCount,nextExpiresAt:view.nextExpiresAt,expiringSoon:view.expiringSoon,credits:view.credits.map(c=>({title:c.title,status:c.status,grantedAt:c.grantedAt,expiresAt:c.expiresAt}))}:null};
+ return {plan:p.snapshot.facts.plan??null,windows,resetCredits:view?{availableCount:view.availableCount,nextExpiresAt:view.nextExpiresAt,expiringSoon:view.expiringSoon,...(view.incomplete?{incomplete:true}:{}),credits:view.credits.map(c=>({title:c.title,status:c.status,grantedAt:c.grantedAt,expiresAt:c.expiresAt}))}:null};
 }

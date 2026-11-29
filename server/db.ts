@@ -24,9 +24,10 @@ export async function overview(db: D1Database): Promise<Provider[]> {
  });
 }
 
-export function snapshotStatement(db: D1Database,id: string,s: Snapshot,now: number) {
+// `ifCard` makes the write a no-op (not a foreign-key error) when the card was not created.
+export function snapshotStatement(db: D1Database,id: string,s: Snapshot,now: number,ifCard=false) {
  return db.prepare(`INSERT INTO snapshots(provider_id,source,items_json,facts_json,fetched_at,observed_at,stale_after,updated_at)
- VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(provider_id) DO UPDATE SET source=excluded.source,items_json=excluded.items_json,
+ ${ifCard?'SELECT ?1,?2,?3,?4,?5,?6,?7,?8 WHERE EXISTS(SELECT 1 FROM providers WHERE id=?1)':'VALUES(?,?,?,?,?,?,?,?)'} ON CONFLICT(provider_id) DO UPDATE SET source=excluded.source,items_json=excluded.items_json,
  facts_json=excluded.facts_json,fetched_at=excluded.fetched_at,observed_at=excluded.observed_at,stale_after=excluded.stale_after,updated_at=excluded.updated_at
  WHERE excluded.observed_at>=snapshots.observed_at`).bind(id,s.source,JSON.stringify(s.items),JSON.stringify(s.facts),s.fetchedAt,s.observedAt,s.staleAfter,now);
 }

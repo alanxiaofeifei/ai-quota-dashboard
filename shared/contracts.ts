@@ -5,7 +5,9 @@ export type ErrorCode = 'unauthorized' | 'rate_limited' | 'upstream_error' | 'in
 export interface QuotaItem {
  id: string; label: string; amount: number | string | null; unit: Unit;
  resetAt: string | null; limit?: number | string | null; used?: number | string | null;
- state?: 'disabled' | 'unknown';
+ // 'stale': the last good value of a window the latest read could not see, read at `observedAt`.
+ state?: 'disabled' | 'unknown' | 'stale';
+ observedAt?: string;
 }
 export interface Snapshot {accountLabel?:string;items: QuotaItem[]; source: Source; observedAt: string; fetchedAt: string; staleAfter: number; facts: Facts}
 export interface Facts {accountLabel?:string;available?: boolean | null; freeTier?: boolean | null; keyUnlimited?: boolean; limitReset?: 'daily' | 'weekly' | 'monthly' | null; source?: 'collector'; plan?: string | null; resetCredits?: ResetCredits | null}
@@ -23,7 +25,7 @@ export function cardState(p: Provider, now = Date.now()): CardState {
  if (p.credential.lastErrorCode || p.collector?.error) return p.snapshot ? 'error_with_cache' : 'error';
  if (!p.snapshot || (p.source==='api' && !p.credential.configured) || !p.snapshot.items.some(i=>i.amount!==null)) return 'unconfigured';
  if (p.snapshot.items.some(i => i.resetAt !== null && Date.parse(i.resetAt) <= now)) return 'reset_due';
- if (isStale(p.snapshot, now)) return 'stale';
+ if (isStale(p.snapshot, now) || p.snapshot.items.some(i => i.state === 'stale')) return 'stale';
  const main=p.snapshot.items[0];
  if (p.snapshot.facts.available === false || p.snapshot.items.some(i => i.unit==='percent' && i.amount!==null && Number(i.amount)<20) ||
    (main && main.unit!=='percent' && main.amount!==null && Number(main.amount)<=0)) return 'warning';

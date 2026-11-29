@@ -17,7 +17,8 @@ export function CollectorWindows({items, locale, now}: {items: QuotaItem[]; loca
   return <li key={i.id}>
    <div className="window-head"><span>{label(locale, i.label)}</span><strong>{value}</strong></div>
    {i.amount !== null && <div className={`progress${Number(i.amount) < 20 ? ' low' : ''}`} role="progressbar" aria-label={label(locale, i.label)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Number(i.amount)}><span style={{width: `${Number(i.amount)}%`}}/></div>}
-   {i.resetAt && <small className={due ? 'due' : ''} title={timestamp(i.resetAt, locale)}>{due ? text.resetDue : `${text.reset} · ${duration(Date.parse(i.resetAt) - now)}`}</small>}
+   {i.state === 'stale' && i.observedAt && <small className="due">{text.windowStale} <time dateTime={i.observedAt}>{timestamp(i.observedAt, locale)}</time></small>}
+   {i.resetAt && i.state !== 'disabled' && <small className={due ? 'due' : ''} title={timestamp(i.resetAt, locale)}>{due ? text.resetDue : `${text.reset} · ${duration(Date.parse(i.resetAt) - now)}`}</small>}
   </li>;
  })}</ul>;
 }
@@ -25,6 +26,6 @@ export function CollectorWindows({items, locale, now}: {items: QuotaItem[]; loca
 export function ResetCreditsRow({view, locale, now}: {view: ReturnType<typeof resetCreditView>; locale: string; now: number}) {
  const text = messages(locale), next = view.nextExpiresAt;
  return <div className="reset-credits"><span>{text.resetCreditsLabel}</span>
-  <strong>{view.availableCount} {text.creditsAvailable}{next && <> · {text.nearestExpiry} <time dateTime={next} title={timestamp(next, locale, Intl.DateTimeFormat().resolvedOptions().timeZone)}>{timestamp(next, locale)}</time>（{duration(Date.parse(next) - now)}）</>}</strong>
+  <strong>{view.availableCount} {text.creditsAvailable}{view.incomplete && <>（{text.creditsIncomplete}）</>}{next && <> · {text.nearestExpiry} <time dateTime={next} title={timestamp(next, locale, Intl.DateTimeFormat().resolvedOptions().timeZone)}>{timestamp(next, locale)}</time>（{duration(Date.parse(next) - now)}）</>}</strong>
  </div>;
 }

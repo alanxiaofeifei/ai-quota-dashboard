@@ -154,7 +154,10 @@ describe('collector cards', () => {
   const source: SyncSource = { id: 'explicit', providerId: collectedId, label: 'Explicit', accountLabel: 'Synthetic A', url: 'https://chatgpt.com/settings/usage?tab=overview', enabled: true, intervalMinutes: 60, parser: 'taught', locators: [{ id: 'weekly_percent', name: 'Weekly', label: 'Weekly', css: '#q', valueRegex: VALUE_REGEX, unit: 'percent', kind: 'percent_remaining' }] };
   expect((await worker.fetch(ext('config', token, { sources: [source] }), e)).status).toBe(200);
   const stale = await worker.fetch(ext('ingest', token, { sourceId: 'explicit', providerId: collectedId, status: 'ok', observed_at: new Date(Date.parse(observedAt) - 60000).toISOString(), items: [{ id: 'weekly_percent', unit: 'percent', amount: 3 }] }), e);
-  expect(stale.status).toBe(200);
+  // Refused as a whole: the browser must not see a successful sync.
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toEqual({ error: 'older_observation' });
+  expect((await syncConfig(e.DB)).statuses).toEqual([]);
   const card = (await overview(e.DB)).find(p => p.id === collectedId)!;
   expect(card.snapshot).toMatchObject({ source: 'collector', observedAt });
   expect(card.snapshot!.items.map(i => i.amount)).toEqual([75, 41]);
