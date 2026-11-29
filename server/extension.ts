@@ -152,5 +152,5 @@ function collectorSummary(p:Provider,now:number){
  const table=Object.entries(collectorTargets[p.collector.provider].windows),credits=p.snapshot.facts.resetCredits;
  const windows=p.snapshot.items.flatMap(i=>{const found=table.find(([,w])=>w.item===i.id);return found?[{id:found[0],label:found[1].label,remainingPercent:i.amount===null?null:Number(i.amount),resetsAt:i.resetAt,state:i.state??'ok',...(i.state==='stale'?{observedAt:i.observedAt}:{}),needsConfirmation:i.resetAt!==null&&Date.parse(i.resetAt)<=now}]:[]});
  const view=credits?resetCreditView(credits,now):null;
- return {plan:p.snapshot.facts.plan??null,windows,resetCredits:view?{availableCount:view.availableCount,nextExpiresAt:view.nextExpiresAt,expiringSoon:view.expiringSoon,...(view.incomplete?{incomplete:true}:{}),credits:view.credits.map(c=>({title:c.title,status:c.status,grantedAt:c.grantedAt,expiresAt:c.expiresAt}))}:null};
+ return {plan:p.snapshot.facts.plan??null,windows,resetCredits:view?{availableCount:view.availableCount,nextExpiresAt:view.nextExpiresAt,expiringSoon:view.expiringSoon,...(view.incomplete?{incomplete:true}:{}),credits:view.credits.map(c=>({title:c.title,status:c.status,grantedAt:c.grantedAt,...(c.expiresAt===undefined?{}:{expiresAt:c.expiresAt})}))}:null};
 }

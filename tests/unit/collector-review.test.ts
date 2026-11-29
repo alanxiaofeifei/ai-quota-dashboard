@@ -174,6 +174,19 @@ describe('disabled windows and reset credits', () => {
   expect(renderToStaticMarkup(createElement(ResetCreditsRow, { view, locale: 'zh-CN', now }))).toContain('部分无过期明细');
   expect(resetCreditView({ availableCount: 1, credits: [credit(null)] }, now).incomplete).toBe(false);
  });
+ it('keeps an omitted expiry distinct from explicit null through storage, summary and rendering', async () => {
+  const e = env(), token = await pair(e);
+  const unknown = { title: 'Unknown expiry', status: 'available', grantedAt: null };
+  const permanent = { ...credit(null), title: 'No expiry' };
+  expect((await send(e, token, codex({ resetCredits: { availableCount: 2, credits: [unknown, permanent] } }))).status).toBe(200);
+  const expected = { availableCount: 2, nextExpiresAt: null, expiringSoon: false, incomplete: true, credits: [unknown, permanent] };
+  const view = resetCreditView((await overview(e.DB))[0].snapshot!.facts.resetCredits!, now);
+  expect(view).toStrictEqual(expected);
+  expect((await (await worker.fetch(ext('summary', token), e)).json() as { providers: { resetCredits: unknown }[] }).providers[0].resetCredits).toStrictEqual(expected);
+  const html = renderToStaticMarkup(createElement(ResetCreditsRow, { view, locale: 'zh-CN', now }));
+  expect(html).toContain('待确认');
+  expect(html).not.toContain('永不过期');
+ });
  it('carries later expiries and the incomplete mark through the endpoint and summary', async () => {
   const e = env(), token = await pair(e), soon = iso(3600000);
   const later = Array.from({ length: 20 }, () => ({ title: null, status: 'available', grantedAt: null, expiresAt: iso(30 * 86400000) }));

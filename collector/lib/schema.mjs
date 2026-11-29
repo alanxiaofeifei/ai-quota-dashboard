@@ -51,5 +51,6 @@ export function wireBody({ provider, account, observedAt, plan, windows, resetCr
   if (error) return { provider, account, observedAt, windows: [], error };
   // Stale values belong to an earlier read: they are sent as unknown, never as part of this one.
   const sent = windows.map(w => w.state === 'stale' ? { id: w.id, label: w.label, remainingPercent: null, resetsAt: null, state: 'unknown' } : w);
+  // Pass credit details through so JSON preserves omitted expiry and explicit null.
   return { provider, account, observedAt, ...(plan ? { plan } : {}), windows: sent, ...(resetCredits ? { resetCredits } : {}) };
 }

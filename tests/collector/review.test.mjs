@@ -238,4 +238,18 @@ describe('parser edge cases', () => {
     expect(resetCreditView(garbled, now).incomplete).toBe(true);
     expect(resetCreditView(parse(1, [credit(null)]), now).incomplete).toBe(false);
   });
+  it('preserves omitted expiry through the detail cap while retaining explicit null', () => {
+    const omitted = { status: 'available', title: 'missing', grantedAt: 1 };
+    const resetCredits = parse(2, [omitted, credit(null, 'permanent')]);
+    const observation = { provider: 'codex', account: 'A', observedAt: new Date(now).toISOString(), windows: [w('weekly', 99)], resetCredits };
+    const result = JSON.parse(JSON.stringify(wireBody(observation))).resetCredits;
+    expect(result.credits.find(c => c.title === 'missing')).not.toHaveProperty('expiresAt');
+    expect(result.credits.find(c => c.title === 'permanent')).toHaveProperty('expiresAt', null);
+    expect(resetCreditView(result, now)).toMatchObject({ availableCount: 2, incomplete: true, nextExpiresAt: null });
+
+    const capped = parse(21, [...Array.from({ length: 20 }, () => credit(3600000)), omitted]);
+    expect(capped.credits).toHaveLength(20);
+    expect(capped.moreExpiries).toBeUndefined();
+    expect(resetCreditView(capped, now + 3600000)).toMatchObject({ availableCount: 1, incomplete: true, nextExpiresAt: null });
+  });
 });

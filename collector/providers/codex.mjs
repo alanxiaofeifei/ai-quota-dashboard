@@ -21,24 +21,24 @@ function resetCredits(value, now) {
   for (const c of Array.isArray(value.credits) ? value.credits : []) {
     if (!c || typeof c !== 'object') continue;
     const expiresAt = epoch(c.expiresAt), status = statuses.includes(c.status) ? c.status : 'unknown';
-    // null means "never expires"; an unreadable expiry must not become that. The dropped row
-    // stays in availableCount without details, which readers report as incomplete.
+    // Explicit null means no expiry. An omitted field stays omitted, and a malformed
+    // expiry leaves only the upstream count.
     if (expiresAt === null && c.expiresAt !== null && c.expiresAt !== undefined) continue;
     if (expiresAt !== null && Date.parse(expiresAt) <= now) {
       if (status === 'available') lapsed++;
       continue;
     }
     credits.push({
-      // Only these four fields leave the parser: ids, descriptions and reset types are dropped.
+      // Project display fields only.
       title: typeof c.title === 'string' ? c.title.replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 80).trim() || null : null,
-      status, grantedAt: epoch(c.grantedAt), expiresAt,
+      status, grantedAt: epoch(c.grantedAt), ...(c.expiresAt === undefined ? {} : { expiresAt }),
     });
   }
   // Available and soonest-expiring first, so truncation never hides the urgent ones.
   const rank = c => `${c.status === 'available' ? 0 : 1}:${c.expiresAt ?? '9999'}`;
   credits.sort((a, b) => rank(a).localeCompare(rank(b)));
   const live = credits.filter(c => c.status === 'available').length;
-  const moreExpiries = credits.slice(maxResetCredits).filter(c => c.status === 'available').slice(0, maxMoreExpiries).map(c => c.expiresAt);
+  const moreExpiries = credits.slice(maxResetCredits).filter(c => c.status === 'available' && c.expiresAt !== undefined).slice(0, maxMoreExpiries).map(c => c.expiresAt);
   return {
     availableCount: Math.min(10000, Math.max(live, value.availableCount - lapsed)),
     credits: credits.slice(0, maxResetCredits),

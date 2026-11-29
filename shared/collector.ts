@@ -11,7 +11,8 @@ export type CollectorError = typeof collectorErrors[number] | ErrorCode;
 export const creditStatuses = ['available', 'redeeming', 'redeemed', 'unknown'] as const;
 export type CreditStatus = typeof creditStatuses[number];
 
-export interface ResetCredit {title: string | null; status: CreditStatus; grantedAt: string | null; expiresAt: string | null}
+// An omitted expiry is unknown. An explicit null means the credit has no expiry.
+export interface ResetCredit {title: string | null; status: CreditStatus; grantedAt: string | null; expiresAt?: string | null}
 export interface ResetCredits {availableCount: number; nextExpiresAt: string | null; credits: ResetCredit[]; moreExpiries?: (string | null)[]}
 export interface CollectorWindow {id: string; label: string; remainingPercent: number | null; resetsAt: string | null; state: WindowState}
 export interface Observation {
@@ -68,7 +69,7 @@ function parseResetCredits(value: unknown): Observation['resetCredits'] {
  return {availableCount: Number(o.availableCount), ...(more.length ? {moreExpiries: more.map(optionalDate)} : {}), credits: o.credits.map(raw => {
   const c = object(raw); only(c, ['title', 'status', 'grantedAt', 'expiresAt']);
   if (!creditStatuses.includes(c.status as CreditStatus)) throw new InputError();
-  return {title: c.title === null || c.title === undefined ? null : text(c.title, 80), status: c.status as CreditStatus, grantedAt: optionalDate(c.grantedAt), expiresAt: optionalDate(c.expiresAt)};
+  return {title: c.title === null || c.title === undefined ? null : text(c.title, 80), status: c.status as CreditStatus, grantedAt: optionalDate(c.grantedAt), ...(c.expiresAt === undefined ? {} : {expiresAt: optionalDate(c.expiresAt)})};
  })};
 }
 
@@ -123,12 +124,13 @@ export function collectorItems(observation: Observation): QuotaItem[] {
  * of the count has no known expiry, so it cannot be confirmed as still valid.
  */
 export function resetCreditView(value: ResetCredits | Omit<ResetCredits, 'nextExpiresAt'>, now = Date.now()) {
- const expired = (expiresAt: string | null) => expiresAt !== null && Date.parse(expiresAt) <= now;
+ const expired = (expiresAt: string | null | undefined) => typeof expiresAt === 'string' && Date.parse(expiresAt) <= now;
  const credits = value.credits.filter(c => !expired(c.expiresAt));
  const available = [...value.credits.filter(c => c.status === 'available').map(c => c.expiresAt), ...(value.moreExpiries ?? [])];
  const live = available.filter(e => !expired(e));
  const availableCount = Math.max(live.length, value.availableCount - (available.length - live.length));
- const expiries = live.flatMap(e => e === null ? [] : [Date.parse(e)]);
+ const known = live.filter(e => e !== undefined).length;
+ const expiries = live.flatMap(e => typeof e === 'string' ? [Date.parse(e)] : []);
  const next = expiries.length ? Math.min(...expiries) : null;
- return {availableCount, nextExpiresAt: next === null ? null : new Date(next).toISOString(), expiringSoon: next !== null && next - now <= RESET_CREDIT_EXPIRY_WARNING_MS, incomplete: availableCount > live.length, credits};
+ return {availableCount, nextExpiresAt: next === null ? null : new Date(next).toISOString(), expiringSoon: next !== null && next - now <= RESET_CREDIT_EXPIRY_WARNING_MS, incomplete: availableCount > known, credits};
 }
