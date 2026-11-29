@@ -182,7 +182,7 @@ describe('collect and push cycle', () => {
   const reading = remaining => async () => ({ plan: null, windows: observation(undefined, remaining).windows, resetCredits: null });
   const failing = async () => { throw new CollectError('timeout'); };
   const options = (extra = {}) => ({ log, push: true, signal: new AbortController().signal, sleep: async () => {}, ...extra });
-  const bodies = fetch => fetch.mock.calls.filter(c => c[1].method === 'POST').map(c => JSON.parse(c[1].body));
+  const bodies = fetch => fetch.mock.calls.filter(c => c[1].method === 'POST' && c[0].endsWith('/api/ext/collect')).map(c => JSON.parse(c[1].body));
   let clock;
   beforeEach(() => { lines.length = 0; clock = Date.parse('2030-01-01T00:00:00Z'); });
   const now = () => clock;
@@ -200,7 +200,7 @@ describe('collect and push cycle', () => {
       { provider: 'codex', account: 'A', observedAt: new Date(clock).toISOString(), windows: [], error: 'timeout' },
     ]);
     await pushPending(dir, config(), [{ provider: 'codex', account: { label: 'A' } }], options({ fetch: online }));
-    expect(online).toHaveBeenCalledTimes(3);
+    expect(bodies(online)).toHaveLength(2);
     expect(lines.join('\n')).not.toContain(token);
     expect(readFileSync(path.join(dir, 'latest.json'), 'utf8')).not.toContain(token);
   });
