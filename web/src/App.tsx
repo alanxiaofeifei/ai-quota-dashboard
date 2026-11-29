@@ -4,7 +4,9 @@ import { cardState, isStale, type Provider, type QuotaItem } from '../../shared/
 import { zh } from '../../shared/locales/zh-CN';
 import { en } from '../../shared/locales/en';
 import { syncAlerts } from '../../shared/extension';
-import { resetCreditView } from '../../shared/collector';
+import { collectorTargets, resetCreditView } from '../../shared/collector';
+import { collectorHeartbeat, overviewAlertEntry } from '../../shared/overview-alerts';
+import { quotaAlerts, sortQuotaAlerts, type QuotaAlert } from '../../shared/quota-alerts';
 import { CollectorErrorMessage, CollectorWindows, ResetCreditsRow } from './CollectorCard';
 import { SyncDialog,type SyncConfig } from './SyncDialog';
 import { api, ApiError } from './api';
@@ -38,19 +40,40 @@ export function App() {
  }
  const providers=data?.providers??[];
  const creditView=(p:Provider)=>p.snapshot?.source==='collector'&&p.snapshot.facts.resetCredits?resetCreditView(p.snapshot.facts.resetCredits,now):null;
- const expiring=providers.filter(p=>creditView(p)?.expiringSoon);
- const needsAttention=(p:Provider)=>cardState(p,now)!=='healthy'||!!creditView(p)?.expiringSoon||alerts.some(a=>a.providerId===p.id||a.state==='extension_offline'&&sync.sources.some(s=>s.enabled&&s.providerId===p.id));const attention=providers.filter(needsAttention).length;
+ const heartbeat=collectorHeartbeat(sync.devices,now);
+ const byCard=new Map(providers.map(p=>{
+  const statuses=sync.statuses.filter(st=>sync.sources.some(s=>s.enabled&&s.providerId===p.id&&s.id===st.sourceId));
+  return [p.id,quotaAlerts([overviewAlertEntry(p,heartbeat,statuses,now)],now,locale)] as const;
+ }));
+ const panelAlerts=sortQuotaAlerts(Array.from(byCard.values()).flat());
+ const cardsByAlert=new Map(providers.flatMap(p=>(byCard.get(p.id)??[]).map(a=>[a.id,p] as const)));
+ const severityLabel=(a:QuotaAlert)=>a.severity==='critical'?locale==='en'?'Critical':'紧急':locale==='en'?'Warning':'警告';
+ const windowLabel=(p:Provider,a:QuotaAlert)=>a.window?t(p.collector?collectorTargets[p.collector.provider].windows[a.window]?.item??a.window:a.window):null;
+ const needsAttention=(p:Provider)=>cardState(p,now)!=='healthy'||!!byCard.get(p.id)?.length||alerts.some(a=>a.providerId===p.id||a.state==='extension_offline'&&sync.sources.some(s=>s.enabled&&s.providerId===p.id));const attention=providers.filter(needsAttention).length;
  const filtered=providers.slice().sort((a,b)=>a.type.localeCompare(b.type)||(a.accountLabel??'默认账户').localeCompare(b.accountLabel??'默认账户')).filter(p=>filter==='all'||filter==='attention'&&needsAttention(p)||filter==='api'&&preset(p.type).mode==='api'||filter==='subscription'&&preset(p.type).mode==='manual');
  const apiCount=providers.filter(p=>preset(p.type).mode==='api').length;
  return <div className="shell">
   <header className="topbar"><a href="/" className="brand" aria-label="Quota AI"><span className="brand-icon">q<span>·</span></span><span>Quota<span className="brand-light"> AI</span><small>PERSONAL ALLOWANCE</small></span></a>
-   <div className="top-actions"><span className="instance"><i/>{data?.mode==='demo'?text.demo:text.private}</span><button className="icon-button" onClick={()=>setLocale(locale==='en'?'zh-CN':'en')} aria-label={locale==='en'?'切换中文':'Switch to English'}>{locale==='en'?'中文':'EN'}</button><button className="icon-button" onClick={()=>setTheme(theme==='dark'?'light':'dark')} aria-label={theme==='dark'?text.light:text.dark}>{theme==='dark'?'☼':'☾'}</button></div>
+   <div className="top-actions"><a className="attention-link" href="#attention">{text.attentionList} <strong>{attention}</strong></a><span className="instance"><i/>{data?.mode==='demo'?text.demo:text.private}</span><button className="icon-button" onClick={()=>setLocale(locale==='en'?'zh-CN':'en')} aria-label={locale==='en'?'切换中文':'Switch to English'}>{locale==='en'?'中文':'EN'}</button><button className="icon-button" onClick={()=>setTheme(theme==='dark'?'light':'dark')} aria-label={theme==='dark'?text.light:text.dark}>{theme==='dark'?'☼':'☾'}</button></div>
   </header>
-  <main><section className="intro"><div><p className="eyebrow">{text.eyebrow} <span>/ 01</span></p><h1>{text.headline}</h1><p className="subtitle">{text.subtitle}</p></div><div className="intro-actions"><button className="secondary" disabled={busy} onClick={()=>void refresh()}><span className={busy?'spin':''}>↻</span> {text.refresh}</button><button className="secondary" onClick={()=>setSyncOpen(true)}>{text.connectExtension}</button><button className="primary" onClick={()=>setModal({kind:'add'})}>＋ {text.add}</button></div></section>
+  <main><section className="intro"><div><p className="eyebrow">{text.eyebrow}</p><h1>{text.headline}</h1><p className="subtitle">{text.subtitle}</p></div><div className="intro-actions"><button className="secondary" disabled={busy} onClick={()=>void refresh()}><span className={busy?'spin':''}>↻</span> {text.refresh}</button><button className="secondary" onClick={()=>setSyncOpen(true)}>{text.connectExtension}</button><button className="primary" onClick={()=>setModal({kind:'add'})}>＋ {text.add}</button></div></section>
    {data?.mode==='demo'&&<aside className="demo-banner"><span className="badge">DEMO</span><p>{text.demoNote}</p><span className="demo-spark">✧</span></aside>}
+   <div id="attention">
+   {panelAlerts.length>0&&<aside className="attention-panel" aria-labelledby="attention-title">
+    <h2 id="attention-title">{text.attentionList}</h2>
+    <ul>{panelAlerts.map(a=>{
+     const p=cardsByAlert.get(a.id)!;
+     return <li key={a.id} data-severity={a.severity}>
+      <span className="severity-mark" role="img" aria-label={severityLabel(a)}/>
+      <div><div className="attention-account">{p.label} · {a.account}{a.window&&` · ${windowLabel(p,a)}`}</div>
+       <div className="attention-message">{a.message}{a.resetsAt&&<> · <time dateTime={a.resetsAt} title={timestamp(a.resetsAt,locale)}>{a.id.startsWith('credits_expiring:')?text.nearestExpiry:text.reset} {duration(Date.parse(a.resetsAt)-now)}</time></>}</div>
+      </div>
+     </li>;
+    })}</ul>
+   </aside>}
    {alerts.length>0&&<aside className="alert" role="alert"><strong>{text.syncAttention}</strong>{alerts.map((a,i)=><p key={i}>{sync.sources.find(s=>s.id===a.sourceId)?.label} · {t(a.state)} {a.url&&<a href={a.url} target="_blank" rel="noopener noreferrer">{a.state==='login_required'?text.relogin:text.reteach} ↗</a>}</p>)}<button onClick={()=>setSyncOpen(true)}>{text.connectExtension}</button></aside>}
-   {expiring.length>0&&<aside className="notice expiring" aria-label={text.attentionList}><strong>{text.attentionList} · {text.expiringSoon}</strong>{expiring.map(p=>{const view=creditView(p)!;return <p key={p.id}>{p.label} · {p.accountLabel??'默认账户'}：{text.nearestExpiry} <time dateTime={view.nextExpiresAt!}>{timestamp(view.nextExpiresAt!,locale)}</time>（{duration(Date.parse(view.nextExpiresAt!)-now)}）</p>})}</aside>}
    <section className="summary"><div><span className="summary-dot"/><strong>{attention}</strong> {text.need}<span className="divider">/</span>{providers.length} {text.providers}</div><span>{apiCount} {text.apiCount} <span className="divider">·</span> {providers.length-apiCount} {text.subCount}</span></section>
+   </div>
    <nav className="filters" aria-label={text.title}>{['all','attention','api','subscription'].map(f=><button key={f} aria-pressed={filter===f} className={filter===f?'selected':''} onClick={()=>setFilter(f)}>{t(f)}<span>{f==='all'?providers.length:f==='attention'?attention:f==='api'?apiCount:providers.length-apiCount}</span></button>)}</nav>
    {error&&<div className="alert" role="alert">{t(error)} <button onClick={()=>{setError('');void load().catch(()=>setError('internal_error'))}}>{text.retry}</button></div>}
    {notice&&<div className="notice" role="status">{t(notice)}<button aria-label={text.close} onClick={()=>setNotice('')}>×</button></div>}
@@ -61,7 +84,10 @@ export function App() {
     const observed=p.snapshot?Date.parse(p.snapshot.observedAt):null;
     const age=observed===null?text.unknown:now-observed<60000?text.now:`${duration(now-observed)} ${text.age}`;
     return <article key={p.id} className={`card ${state}`}><div className="card-heading"><div className={`provider-icon provider-${p.type}`}>{p.type==='chatgpt'?'◎':p.type==='claude'?'✳':p.type==='gemini'?'✦':p.type==='antigravity'?'▲':p.label.charAt(0)}</div><div className="provider-heading"><h2>{p.label}</h2><small>{p.accountLabel??'默认账户'}</small><p>{spec.mode==='api'?'API':text.subscription}{spec.regions?` · ${p.region.toUpperCase()}`:''}</p></div><span className="source-badge">{p.source==='api'?'API':t(p.source)}</span></div>
-     {collected&&(p.snapshot?.facts.plan||credits?.expiringSoon)&&<div className="card-tags">{p.snapshot?.facts.plan&&<span className="plan-tag">{text.plan} · {p.snapshot.facts.plan}</span>}{credits?.expiringSoon&&<span className="expiry-badge">{text.expiringSoon}</span>}</div>}
+     {((collected&&p.snapshot?.facts.plan)||!!byCard.get(p.id)?.length)&&<div className="card-tags">
+      {collected&&p.snapshot?.facts.plan&&<span className="plan-tag">{text.plan} · {p.snapshot.facts.plan}</span>}
+      {byCard.get(p.id)?.map(a=><span key={a.id} className="quota-alert-badge" data-severity={a.severity} title={severityLabel(a)}>{a.window&&`${windowLabel(p,a)} · `}{a.message}</span>)}
+     </div>}
      <div className="state-line"><span className="state-dot"/>{t(state)}<span className="age" title={p.snapshot?`${timestamp(p.snapshot.observedAt,locale)} / ${timestamp(p.snapshot.observedAt,locale,Intl.DateTimeFormat().resolvedOptions().timeZone)}`:''}>{age}</span></div>
      {collected?<CollectorWindows items={items} locale={locale} now={now}/>:<><div className="main-metric"><strong>{p.type==='openrouter'&&(!first||first.amount===null)?text.accountUnavailable:first?amount(first,locale):'—'}</strong><span>{first&&first.amount!==null?(first.unit==='percent'?text.remaining:first.unit):text.unknown}</span></div>
      {p.type==='openrouter'&&(!first||first.amount===null)&&<p className="help">{text.addManagement} <a href="https://openrouter.ai/settings/management-keys" target="_blank" rel="noopener noreferrer">Management Key ↗</a></p>}
@@ -106,9 +132,9 @@ function Editor({modal,locale,demo,onClose,onSaved}:{modal:Modal;locale:string;d
    await api(`/api/providers/${modal.provider!.id}/manual`,{items});
   }else if(modal.kind==='key')await api(`/api/providers/${modal.provider!.id}/credential`,{key:keyInput.current?.value??'',...(type==='openrouter'?{slot}:{})});
   else await api('/api/providers',{type,region,label:label||spec.name,accountLabel,...(pageOnly&&spec.mode==='api'?{pageOnly:true}:spec.mode==='api'?{key:keyInput.current?.value??'',...(type==='openrouter'?{slot}:{})}:{})});
-  if(keyInput.current)keyInput.current.value='';await onSaved();onClose();
+  if(keyInput.current)keyInput.current.value='';await onSaved();dialog.current?.close();
  })}
- return <dialog ref={dialog} className={manual?'drawer':''} onCancel={e=>{e.preventDefault();onClose()}} aria-labelledby="editor-title"><div className="dialog-header"><div><p className="eyebrow">QUOTA AI / {manual?'OBSERVATION':'PROVIDER'}</p><h2 id="editor-title">{manual?text.update:modal.kind==='key'?text.manage:modal.kind==='account'?(locale==='en'?'Account label':'账户标签'):text.add}</h2></div><button className="icon-button" type="button" aria-label={text.close} onClick={onClose}>×</button></div>
+ return <dialog ref={dialog} className={manual?'drawer':''} onClose={onClose} aria-labelledby="editor-title"><div className="dialog-header"><div><p className="eyebrow">QUOTA AI / {manual?'OBSERVATION':'PROVIDER'}</p><h2 id="editor-title">{manual?text.update:modal.kind==='key'?text.manage:modal.kind==='account'?(locale==='en'?'Account label':'账户标签'):text.add}</h2></div><button className="icon-button" type="button" aria-label={text.close} onClick={()=>dialog.current?.close()}>×</button></div>
   <form onSubmit={e=>void save(e)}>
    {modal.kind==='add'?<><label>{text.provider}<select value={type} onChange={e=>{setType(e.target.value);setRegion('cn');setPreview(null);if(keyInput.current)keyInput.current.value=''}}>{catalog.map(p=><option key={p.type} value={p.type}>{p.name} · {p.mode==='api'?'API':text.manual}</option>)}</select></label><label>{text.label}<input maxLength={80} value={label} placeholder={spec.name} onChange={e=>setLabel(e.target.value)}/></label></>:<p className="editor-provider">{modal.provider?.label}</p>}
    {(modal.kind==='add'||modal.kind==='account')&&<label>{locale==='en'?'Account label':'账户标签（例如 Google 个人 / Google 工作）'}<input maxLength={80} required value={accountLabel} onChange={e=>setAccountLabel(e.target.value)}/></label>}
@@ -123,10 +149,10 @@ function Editor({modal,locale,demo,onClose,onSaved}:{modal:Modal;locale:string;d
     {preview&&<div className="preview"><h3>{text.preview}</h3>{preview.map(i=><p key={i.id}>{t(i.label)} <strong>{amount(i,locale)} {i.unit==='credits'?'credits':''}</strong></p>)}</div>}
    </>}
    {manual&&<><p className="help">{text.manualNote}</p>{type==='siliconflow'&&<p className="help">{text.retiredApi}</p>}{fieldsFor(type,region).map(f=><fieldset key={f.id}><legend>{t(f.id)} · {f.unit==='percent'?'%':f.unit}</legend><label>{t(f.id)}<input inputMode="decimal" value={values[f.id]??''} onChange={e=>setValues({...values,[f.id]:e.target.value})} placeholder="—"/></label><label>{text.resetInput}<input value={resets[f.id]??''} onChange={e=>setResets({...resets,[f.id]:e.target.value})} placeholder="3d 4h"/></label><label className="date-label">{text.dateInput}<input type="datetime-local" onChange={e=>{if(e.target.value)setResets({...resets,[f.id]:new Date(e.target.value).toISOString()})}}/></label></fieldset>)}
-    {type==='chatgpt'&&<section className="import-section"><h3>{text.importTitle}</h3><p className="help">{text.importNote}</p><label>{text.importTitle}<textarea rows={5} maxLength={32768} value={summary} onChange={e=>setSummary(e.target.value)}/></label><button className="secondary" type="button" disabled={busy} onClick={()=>void action(async()=>{let report;try{report=JSON.parse(summary)}catch{throw new ApiError('invalid_json')}await api(`/api/providers/${modal.provider!.id}/import`,{report});setSummary('');await onSaved();onClose()})}>{text.importButton}</button></section>}
+    {type==='chatgpt'&&<section className="import-section"><h3>{text.importTitle}</h3><p className="help">{text.importNote}</p><label>{text.importTitle}<textarea rows={5} maxLength={32768} value={summary} onChange={e=>setSummary(e.target.value)}/></label><button className="secondary" type="button" disabled={busy} onClick={()=>void action(async()=>{let report;try{report=JSON.parse(summary)}catch{throw new ApiError('invalid_json')}await api(`/api/providers/${modal.provider!.id}/import`,{report});setSummary('');await onSaved();dialog.current?.close()})}>{text.importButton}</button></section>}
    </>}
    {error&&<p className="alert" role="alert">{t(error)}</p>}
-   <div className="dialog-actions">{modal.kind==='key'&&<button className="danger" type="button" disabled={busy} onClick={()=>void action(async()=>{await api(`/api/providers/${modal.provider!.id}/credential`,{clear:true,...(type==='openrouter'?{slot}:{})});if(keyInput.current)keyInput.current.value='';await onSaved();onClose()})}>{text.clear}</button>}<button type="button" className="secondary" onClick={onClose}>{text.cancel}</button><button className="primary" disabled={busy} type="submit">{!manual&&modal.kind!=='account'&&spec.mode==='api'&&!pageOnly?text.saveKey:text.save}</button></div>
+   <div className="dialog-actions">{modal.kind==='key'&&<button className="danger" type="button" disabled={busy} onClick={()=>void action(async()=>{await api(`/api/providers/${modal.provider!.id}/credential`,{clear:true,...(type==='openrouter'?{slot}:{})});if(keyInput.current)keyInput.current.value='';await onSaved();dialog.current?.close()})}>{text.clear}</button>}<button type="button" className="secondary" onClick={()=>dialog.current?.close()}>{text.cancel}</button><button className="primary" disabled={busy} type="submit">{!manual&&modal.kind!=='account'&&spec.mode==='api'&&!pageOnly?text.saveKey:text.save}</button></div>
   </form>
  </dialog>;
 }
