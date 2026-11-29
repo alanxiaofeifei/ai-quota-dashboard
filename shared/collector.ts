@@ -33,7 +33,7 @@ export const MAX_COLLECTOR_CARDS = 16;
 
 interface Target {type: string; cardLabel: string; staleAfter: number; windows: Record<string, {item: string; label: string}>}
 const subscriptionWindows = {five_hour: {item: 'five_hour_percent', label: '5 小时窗口'}, weekly: {item: 'weekly_percent', label: '周额度'}};
-// staleAfter is fixed per provider and at least twice the longest interval the collector accepts.
+// staleAfter is fixed per provider. A longer custom Claude interval can let a reading become stale.
 export const collectorTargets: Record<CollectorProvider, Target> = {
  codex: {type: 'chatgpt', cardLabel: 'Codex', staleAfter: 1800, windows: subscriptionWindows},
  antigravity: {type: 'antigravity', cardLabel: 'Antigravity', staleAfter: 1800, windows: {
@@ -42,7 +42,12 @@ export const collectorTargets: Record<CollectorProvider, Target> = {
   claude_gpt_weekly: {item: 'claude_gpt_weekly', label: 'Claude+GPT · 周额度'},
   claude_gpt_five_hour: {item: 'claude_gpt_five_hour', label: 'Claude+GPT · 5 小时'},
  }},
- claude: {type: 'claude', cardLabel: 'Claude Code', staleAfter: 7200, windows: subscriptionWindows},
+ claude: {type: 'claude', cardLabel: 'Claude Code', staleAfter: 7200, windows: {
+  ...subscriptionWindows,
+  five_hour: {item: 'five_hour_percent', label: '5 小时'},
+  weekly_opus: {item: 'weekly_opus', label: 'Opus · 周额度'},
+  weekly_sonnet: {item: 'weekly_sonnet', label: 'Sonnet · 周额度'},
+ }},
 };
 
 function isoDate(value: unknown): string {

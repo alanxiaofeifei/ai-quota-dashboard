@@ -33,6 +33,7 @@ export function supersedes(stored, incoming, now = Date.now()) {
   return !!stored && stored > incoming && Date.parse(stored) <= now + 60000;
 }
 
+/** A change may return false to leave the cache file untouched. */
 export function updateEntry(dir, provider, account, change, now = Date.now()) {
   ensureStateDir(dir);
   return withLock(dir, 'cache', () => {
@@ -42,7 +43,7 @@ export function updateEntry(dir, provider, account, change, now = Date.now()) {
       entry = { provider, account, observation: null, observedAt: null, fetchedAt: null, lastAttemptAt: null, lastError: null, pushed: null };
       cache.accounts.push(entry);
     }
-    change(entry);
+    if (change(entry) === false) return entry;
     cache.updatedAt = new Date(now).toISOString();
     writePrivate(path.join(dir, 'latest.json'), `${JSON.stringify(cache, null, 2)}\n`);
     return entry;

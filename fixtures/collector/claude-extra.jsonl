@@ -1,0 +1,5 @@
+not a JSON event
+{"type":"rate_limit_event","rate_limit_info":{"planType":"max","unifiedWindows":{"five_hour":{"utilization":0.2,"resetsAt":1795929600},"seven_day":{"utilization":0.5,"resetsAt":1796361600},"seven_day_opus":{"utilization":-0.08},"seven_day_sonnet":{"utilization":1.08},"future_window":{"utilization":0.22},"__proto__":{"utilization":0.12},"constructor":{"utilization":0.34}}}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}
+{"type":"result","subtype":"success","is_error":false}
+{"type":"rate_limit_event"

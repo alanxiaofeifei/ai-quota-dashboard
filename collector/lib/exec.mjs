@@ -13,15 +13,15 @@ const baseEnv = [
 ];
 
 /** A minimal environment for one CLI: the base list plus that CLI's own variables. */
-export function cliEnv(env, extra = []) {
-  return Object.fromEntries([...baseEnv, ...extra].filter(key => env[key] !== undefined).map(key => [key, env[key]]));
+export function cliEnv(env, extra = [], allowlist = baseEnv) {
+  return Object.fromEntries([...allowlist, ...extra].filter(key => env[key] !== undefined).map(key => [key, env[key]]));
 }
 
 /**
  * Runs a CLI in its own process group and always kills the whole group afterwards.
  * `onStdout(allText, child)` may return a value to finish early; `onExit` maps a natural exit.
  */
-export function runCli({ command, args, env, cwd, timeoutMs, signal, interactive = false, onStart, onStdout, onExit }) {
+export function runCli({ command, args, env, cwd, timeoutMs, signal, interactive = false, onStart, onStdout, onStderr, onExit }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new CollectError('aborted'));
     const child = spawn(command, args, { env, cwd, detached: true, stdio: [interactive ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
@@ -42,15 +42,22 @@ export function runCli({ command, args, env, cwd, timeoutMs, signal, interactive
     signal?.addEventListener('abort', onAbort, { once: true });
     child.on('error', error => finish(new CollectError(error.code === 'ENOENT' ? 'not_installed' : 'internal_error')));
     child.stdin?.on('error', () => { /* the exit handler reports a closed pipe */ });
-    child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
+    const inspect = (handler, output) => {
+      try {
+        const value = handler?.(output, child);
+        if (value !== undefined) finish(null, value);
+      } catch (error) { finish(error); }
+    };
+    child.stderr.setEncoding('utf8').on('data', chunk => {
+      if (settled) return;
+      stderr = (stderr + chunk).slice(-4096);
+      inspect(onStderr, stderr);
+    });
     child.stdout.setEncoding('utf8').on('data', chunk => {
       if (settled) return;
       stdout += chunk;
       if (stdout.length > outputCap) return finish(new CollectError('invalid_response'));
-      try {
-        const value = onStdout?.(stdout, child);
-        if (value !== undefined) finish(null, value);
-      } catch (error) { finish(error); }
+      inspect(onStdout, stdout);
     });
     // 'close' fires after the pipes drain, so no trailing output is lost.
     child.on('close', code => {

@@ -9,12 +9,20 @@
 | provider | 命令 | 窗口 | 默认 / 允许间隔 |
 | --- | --- | --- | --- |
 | `codex` | `codex app-server`（stdio JSON-RPC：`initialize` → `initialized` → `account/rateLimits/read`），读完即结束子进程，超时 20 秒 | `five_hour`（300 分钟）、`weekly`（10080 分钟），账户只返回哪个就显示哪个；另有套餐和重置券 | 10 / 5–15 分钟 |
-| `antigravity` | `agy --print "/usage"`，超时 45 秒 | `gemini_weekly`、`gemini_five_hour`、`claude_gpt_weekly`、`claude_gpt_five_hour` | 10 / 5–15 分钟 |
-| `claude` | 第二阶段实现；配置里可以先写 `intervals.claude` / `accounts.claude`，当前忽略。服务端已能接收 | `five_hour`、`weekly` | — |
+| `antigravity` | `agy --print "/usage"`，关闭标准输入，超时 15 秒 | `gemini_weekly`、`gemini_five_hour`、`claude_gpt_weekly`、`claude_gpt_five_hour` | 10 / 5–15 分钟 |
+| `claude` | `bash -lc 'claude -p ok --model haiku --output-format stream-json --verbose --no-session-persistence'`，在临时目录启动，超时 90 秒 | `five_hour`、`weekly`、可选 `weekly_opus`、`weekly_sonnet` | 45 / 最低 30 分钟 |
 
-采集器只运行这些命令，**不读取** 任何 CLI 的登录文件、Cookie 或令牌，也不调用其他接口。两条命令都不发起模型推理。请先分别完成 `codex` 和 `agy` 的登录。
+采集器只运行这些命令，CLI 自行处理登录。Codex 和 Antigravity 直接查询额度。请先完成要启用的 CLI 的登录。
 
-子进程只拿到一份最小环境变量，采集器自身环境里的 API 密钥、平台凭据和 `NODE_OPTIONS`、`LD_*` 等不会传入：`PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE LC_MESSAGES TZ TERM TMPDIR`、`XDG_{CONFIG,DATA,STATE,CACHE}_HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS`、代理变量（`HTTP(S)_PROXY NO_PROXY ALL_PROXY` 及小写）、`SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS`；`codex` 另加 `CODEX_HOME`。
+Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包括 `PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE LC_MESSAGES TZ TERM TMPDIR`、`XDG_{CONFIG,DATA,STATE,CACHE}_HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS`、代理变量（`HTTP(S)_PROXY NO_PROXY ALL_PROXY` 及小写）、`SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS`。Codex 另加 `CODEX_HOME`。配置独立 `home` 的 Antigravity 账户会去掉四个 `XDG_*_HOME` 覆盖。
+
+### Claude Code
+
+每次采集发送一条简短的 Haiku 请求 `ok`，消耗一条请求的额度。登录 shell 从自己的启动环境加载 `CLAUDE_CODE_OAUTH_TOKEN`，并需要能在其 PATH 中找到 `claude`。采集器只向 shell 提供 `HOME PATH USER LANG TERM TMPDIR`，不会从自身环境传入令牌或读取 CLI 的凭据文件。配置的 `accounts.claude` 最多一个账户，使用该登录 shell 的 Claude 登录。
+
+采集器按行读取 stream-json，取最后一条含 `rate_limit_info.unifiedWindows` 的 `rate_limit_event`。`five_hour` 对应「5 小时」，`seven_day` 对应「周额度」，模型专属的 `seven_day_opus` / `seven_day_sonnet` 显示为各自的周额度。已用比例换算为 0–100 的剩余百分比并四舍五入到一位小数。窗口耗尽或明确拒绝时，剩余 0% 仍是有效观测。即使请求返回错误，只要事件带有可读窗口，采集仍成功。套餐仅取流中已识别的套餐字段。
+
+在配置的 `intervals.claude` 修改分钟数，默认 45；小于 30 的非负整数按 30 执行。看板读数超过 2 小时会标为过期。`--loop`、`--once`、`--print` 共用同一状态目录的尝试时间。每次启动请求前持锁记录时间，成功和失败都计入间隔，重启或并发运行也遵守。间隔内 `--print` 打印缓存的最后成功读数及原观测时间，最近一次采集失败则将沿用读数标为 `stale`。需要主动刷新时可用 `--once --force` 或 `--print --force`，会额外消耗一次请求。
 
 ## 安装与配对
 
@@ -49,38 +57,48 @@
     "codex": [{ "label": "默认账户" }],
     "antigravity": [
       { "label": "个人" },
-      { "label": "工作", "home": "~/agy-work" }
-    ]
+      { "label": "Google 账号 2", "home": "/home/<user>/.agy-account2" }
+    ],
+    "claude": [{ "label": "默认账户" }]
   },
-  "intervals": { "codex": 10, "antigravity": 10 }
+  "intervals": { "codex": 10, "antigravity": 10, "claude": 45 }
 }
 ```
 
 - `dashboardUrl` 与 `tokenFile` 必须同时出现或同时省略（省略时只写本机缓存）。仅接受 HTTPS（本机调试允许 `http://localhost`）。
 - `tokenFile` 相对路径以配置文件所在目录为基准。文件只要对组或其他用户可读写（`mode & 077`）、属于其他用户、是符号链接或不是普通文件就拒绝使用。
 - `intervals` 单位为分钟。超出允许范围、出现未知键（包括把 `token` 直接写进配置）都会报错退出。
-- 某个 provider 不写账户即停用。`label` 是看板上的账户标签，请不要填邮箱等个人信息。
+- 已有配置中，某个 provider 不写账户即停用。`label` 是看板上的账户标签，请不要填邮箱等个人信息。
 - **改动 `label` 会在看板上建立一张新卡片**（卡片按 provider + 标签识别）。在看板上改「账户标签」只改显示名，不影响采集器匹配。
 - 完全没有配置文件时：读取默认登录、账户标签「默认账户」、不推送。
 - 配置只在启动时读取，修改后重启 loop。
 
-### 多个 Antigravity 账户
+<a id="agy-login"></a>
 
-给每个额外账户指定独立的 `home` 目录，采集器以 `HOME=<目录>` 启动 `agy`（同时去掉 `XDG_*` 覆盖）。每个目录需要 **单独登录一次**：
+### 登录第二个 Antigravity 账户
 
-```sh
-mkdir -p ~/agy-work && HOME=~/agy-work agy   # 在其中完成该账户的登录
-```
+1. 在采集机的交互终端创建独立目录并启动 `agy`。子 shell 同时清除可能指向原账户的 XDG 目录覆盖。
 
-注意：第二账户尚未用真实登录验证（第二阶段进行）。若 `agy` 把凭据保存在系统钥匙串而不是 HOME 下，单独的 HOME 可能无法隔离账户；启用后请用 `--print` 核对两组数值确实来自不同账户。Codex 目前仅支持一个账户。
+   ```sh
+   mkdir -m 700 -p "$HOME/.agy-account2"
+   (
+     unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+     HOME="$HOME/.agy-account2" agy
+   )
+   ```
+
+2. 复制终端打印的 Google 登录 URL，在已登录第二个 Google 账户的浏览器资料中打开。选中第二个账户并完成授权，把浏览器显示的授权码粘贴回 `agy` 终端。确认登录成功后退出 `agy`。
+3. 在 `config.json` 的 `accounts.antigravity` 数组中保留原账户并追加 `{"label":"Google 账号 2","home":"/home/<user>/.agy-account2"}`，把 `/home/<user>` 替换为采集机上实际的主目录。每个标签对应一份独立缓存和一张看板卡片。
+4. 重启 loop 前可用 `node collector/collect.mjs --print` 在本机核对两个标签及各自的读数。若卡片显示「需要登录」，用该账户配置的 `HOME` 重做上述登录。相同登录存储只靠独立 HOME 能否隔离，仍需所有者用真实账户核对。本阶段覆盖两个独立 HOME 的模拟 CLI、缓存和看板链路。
 
 ## 运行
 
 | 命令 | 作用 |
 | --- | --- |
-| `--once` | 采集一次、写缓存、推送。任一读取或推送失败时退出码 1 |
+| `--once` | 采集到期账户、写缓存、推送。此次任一读取或推送失败时退出码 1 |
 | `--loop` | 常驻，按各 provider 间隔读取；单实例 |
-| `--print` | 采集并向标准输出打印归一化 JSON，不推送 |
+| `--print` | 向标准输出打印归一化 JSON，不推送。Claude 在间隔内使用缓存，到期后采集并写缓存 |
+| `--force` | 搭配 `--once` / `--print`，跳过 Claude 间隔 |
 | `--no-push` | 搭配 `--once` / `--loop`，只更新本机缓存 |
 | `--pair` | 从标准输入读配对码 |
 | `--is-running` | loop 在运行则退出码 0，否则 1 |
@@ -144,7 +162,7 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
 { "version": 2, "updatedAt": "…", "accounts": [ {
   "provider": "codex", "account": "默认账户",
   "observation": { /* 最后一次成功读数，没有成功过则为 null */ },
-  "observedAt": "…", "fetchedAt": "…", "lastAttemptAt": "…",
+  "observedAt": "…", "fetchedAt": "…", "lastAttemptAt": "…",  // Claude 启动请求前也会更新 lastAttemptAt
   "lastError": { "code": "timeout", "at": "…" },   // at 是失败的观测时间（写入时间见 lastAttemptAt）；之后成功则清为 null
   "pushed": { "origin": "…", "observedAt": "…", "errorAt": "…" }
 } ] }
@@ -173,8 +191,8 @@ v2 的窗口可用 `state: "stale"` 并带原始 `observedAt`。读取 v1 时在
 
 | 日志代码 | 处理 |
 | --- | --- |
-| `not_installed` | PATH 里找不到 `codex` / `agy`（常见于 cron） |
-| `login_required` | 在采集机上重新登录对应 CLI；多账户时检查 `home` 目录 |
+| `not_installed` | 检查 `codex` / `agy` 的 PATH，或 Claude 登录 shell 的 PATH |
+| `login_required` | 在采集机上重新登录对应 CLI。第二个 Antigravity 账户用其配置的 [独立 HOME](#agy-login) 登录 |
 | `timeout` / `upstream_error` / `invalid_response` | 手动运行对应命令核对；CLI 升级可能改变输出格式 |
 | `token_file_permissions` | `chmod 600` 令牌文件 |
 | `unauthorized` | 令牌被撤销或写错，重新 `--pair` |
