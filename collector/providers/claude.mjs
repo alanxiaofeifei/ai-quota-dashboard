@@ -1,4 +1,5 @@
 // Claude Code: one Haiku request, with subscription windows in stream-json rate limit events.
+import { accountEmail } from '../../shared/collector-accounts.ts';
 import os from 'node:os';
 import { cliEnv, runCli } from '../lib/exec.mjs';
 import { CollectError, classifyFailure, epoch, window } from '../lib/schema.mjs';
@@ -55,10 +56,30 @@ export function parseStream(stdout, { code = 0, stderr = '' } = {}) {
   return { plan, windows, resetCredits: null };
 }
 
+export function parseAuthStatus(stdout) {
+  try {
+    const result = JSON.parse(stdout);
+    if (typeof result?.loggedIn !== 'boolean') return null;
+    return { loggedIn: result.loggedIn, email: result.loggedIn ? accountEmail(result.email) : null };
+  } catch {
+    return null;
+  }
+}
+
 export async function collect({ signal, env = process.env, timeoutMs = 90000 } = {}) {
-  // The login shell loads its own login environment. The collector never reads the token.
-  return runCli({
-    command: 'bash', args: ['-lc', command], env: cliEnv(env, [], shellEnv), cwd: os.tmpdir(), signal, timeoutMs,
+  // Both commands load the login shell's environment. A confirmed sign-out skips the model request.
+  const shell = { command: 'bash', env: cliEnv(env, [], shellEnv), cwd: os.tmpdir(), signal };
+  const auth = await runCli({
+    ...shell, args: ['-lc', 'claude auth status --json'], timeoutMs: Math.min(10000, timeoutMs),
+    onExit: ({ stdout }) => parseAuthStatus(stdout),
+  }).catch(error => {
+    if (signal?.aborted) throw error;
+    return null;
+  });
+  if (auth?.loggedIn === false) throw new CollectError('login_required');
+  const reading = await runCli({
+    ...shell, args: ['-lc', command], timeoutMs,
     onExit: ({ stdout, code, stderr }) => parseStream(stdout, { code, stderr }),
   });
+  return { ...reading, ...(auth?.email ? { accountEmail: auth.email } : {}) };
 }

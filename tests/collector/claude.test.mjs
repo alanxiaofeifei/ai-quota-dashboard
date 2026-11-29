@@ -6,15 +6,22 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { findEntry, readCache } from '../../collector/lib/cache.mjs';
-import { collect, parseStream } from '../../collector/providers/claude.mjs';
+import { collect, parseAuthStatus, parseStream } from '../../collector/providers/claude.mjs';
 
 const fixture = name => readFileSync(new URL(`../../fixtures/collector/claude-${name}.jsonl`, import.meta.url), 'utf8');
+const auth = JSON.parse(readFileSync(new URL('../../fixtures/collector/claude-auth-status.json', import.meta.url), 'utf8'));
 const cli = fileURLToPath(new URL('../../collector/collect.mjs', import.meta.url));
 const quota = fileURLToPath(new URL('../../collector/quota.mjs', import.meta.url));
 const exec = promisify(execFile);
 const command = 'claude -p ok --model haiku --output-format stream-json --verbose --no-session-persistence';
 
 describe('Claude Code stream-json', () => {
+  it('projects current and future auth status JSON without exposing upstream fields', () => {
+    expect(parseAuthStatus(JSON.stringify(auth.current))).toEqual({loggedIn:true,email:null});
+    expect(parseAuthStatus(JSON.stringify(auth.future))).toEqual({loggedIn:true,email:'user@example.com'});
+    expect(parseAuthStatus(JSON.stringify(auth.signedOut))).toEqual({loggedIn:false,email:null});
+    expect(parseAuthStatus('unexpected text')).toBeNull();
+  });
   it('uses the last applicable event, rounds remaining percent and converts reset times', () => {
     expect(parseStream(fixture('normal'))).toEqual({ plan: null, resetCredits: null, windows: [
       { id: 'five_hour', label: '5 小时', remainingPercent: 77.7, resetsAt: '2026-11-29T05:20:00.000Z', state: 'ok' },
@@ -46,11 +53,12 @@ describe('Claude Code stream-json', () => {
 });
 
 describe('Claude Code through the collector CLI', () => {
-  let dir, env, input, calls, state;
+  let dir, env, input, calls, state, authFile;
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'quota-claude-'));
     input = path.join(dir, 'stream.jsonl');
     calls = path.join(dir, 'calls');
+    authFile = path.join(dir, 'auth-status.json');
     state = path.join(dir, 'state');
     const config = path.join(dir, 'config.json');
     env = {
@@ -61,11 +69,13 @@ describe('Claude Code through the collector CLI', () => {
     };
     writeFileSync(config, JSON.stringify({ accounts: { claude: [{ label: 'Synthetic Claude' }] } }));
     writeFileSync(input, fixture('normal'));
+    writeFileSync(authFile, JSON.stringify(auth.current));
     // Stand in for the login startup files so the test can use PATH without touching real profiles.
     writeFileSync(path.join(dir, 'bash'), `#!${process.execPath}
 const {spawnSync} = require('node:child_process');
 const assert = require('node:assert/strict');
-assert.deepEqual(process.argv.slice(2), ['-lc', ${JSON.stringify(command)}]);
+assert.equal(process.argv[2], '-lc');
+assert.ok([${JSON.stringify(command)}, 'claude auth status --json'].includes(process.argv[3]));
 assert.deepEqual(Object.keys(process.env).sort(), ['HOME', 'LANG', 'PATH', 'TERM', 'TMPDIR', 'USER']);
 const child = spawnSync('/bin/bash', ['--noprofile', '-c', process.argv[3]], {stdio: 'inherit', env: process.env});
 process.exitCode = child.status ?? 2;
@@ -75,6 +85,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 assert.equal(process.cwd(), ${JSON.stringify(os.tmpdir())});
 assert.equal(fs.readFileSync(0, 'utf8'), '');
+if (process.argv[2] === 'auth') {
+  assert.deepEqual(process.argv.slice(2), ['auth','status','--json']);
+  process.stdout.write(fs.readFileSync(${JSON.stringify(authFile)}));
+  process.exit(0);
+}
 fs.appendFileSync(${JSON.stringify(calls)}, 'call\\n');
 process.stdout.write(fs.readFileSync(${JSON.stringify(input)}));
 `, { mode: 0o700 });
@@ -134,6 +149,26 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(input)}));
     expect((await run(env, 'refresh', 'claude')).code).toBe(20);
     expect((await run(env, 'refresh', 'claude', '--force')).code).toBe(0);
     expect(readFileSync(calls, 'utf8')).toBe('call\n'.repeat(3));
+  });
+
+  it('classifies a confirmed sign-out without spawning the model request', async () => {
+    writeFileSync(authFile, JSON.stringify(auth.signedOut));
+    const result = await run(env, '--once', '--no-push');
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain('code=login_required');
+    expect(() => readFileSync(calls, 'utf8')).toThrow();
+  });
+
+  it('stores a future email privately while collector output, logs and quota JSON omit it', async () => {
+    writeFileSync(authFile, JSON.stringify(auth.future));
+    const once = await run(env, '--once', '--no-push');
+    expect(once.code).toBe(0);
+    expect(readCache(state).accounts[0].observation.accountEmail).toBe('user@example.com');
+    const printed = await run(env, '--print');
+    const quotaResult = await exec(process.execPath, [quota, '--json'], {env});
+    expect(printed.code).toBe(0);
+    expect(JSON.parse(quotaResult.stdout).entries).toHaveLength(1);
+    expect(once.stdout + once.stderr + printed.stdout + quotaResult.stdout).not.toContain('user@example.com');
   });
 
   it('uses the same reservation when independent CLI invocations overlap', async () => {

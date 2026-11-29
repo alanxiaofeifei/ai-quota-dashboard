@@ -5,7 +5,8 @@ import { credentialKind, fetchQuota, fetchOpenRouter } from './adapters';
 import { decryptSecret, encryptSecret, writeBody } from './security';
 import { AdapterError } from './fetch-safe';
 import { operatorExtension } from './extension';
-import { demoProviders } from './demo';
+import { changeCollectorAccounts, settingsCollectorAccounts } from './collector-accounts';
+import { demoCollectorAccounts, demoProviders } from './demo';
 import type { Env } from '../worker/index';
 export const json=(data: unknown,status=200,headers: HeadersInit={})=>Response.json(data,{status,headers});
 function secretInput(value: unknown): string {
@@ -36,12 +37,14 @@ async function refreshProvider(db: D1Database,master: string,p: Provider,now: nu
 export async function handleApi(request: Request,env: Env): Promise<Response> {
  const path=new URL(request.url).pathname;
  if(request.method==='GET'&&path==='/api/extension')return operatorExtension(request,env);
- if(request.method==='GET' && path==='/api/overview')return json({mode:env.AUTH_MODE,providers:env.AUTH_MODE==='demo'?demoProviders():await overview(env.DB)});
+ if(request.method==='GET'&&path==='/api/collector-accounts')return json({mode:env.AUTH_MODE,...(env.AUTH_MODE==='demo'?demoCollectorAccounts():await settingsCollectorAccounts(env.DB))});
+ if(request.method==='GET' && path==='/api/overview')return json({mode:env.AUTH_MODE,providers:env.AUTH_MODE==='demo'?demoProviders():await overview(env.DB,true)});
  if(request.method!=='POST')return json({error:'not_found'},404);
  const body=await writeBody(request);
  if(env.AUTH_MODE==='demo')return json({error:'demo_read_only',message:'演示模式不保存密钥或数值，也不会访问供应商。 Demo mode is read-only; no provider requests are made.'},403);
  if(path==='/api/extension')return operatorExtension(request,env,body);
  const db=env.DB,now=Date.now();
+ if(path==='/api/collector-accounts')return changeCollectorAccounts(db,body,now);
  if(path==='/api/providers/test') {
   only(body,['type','region','key','slot']);const {spec,region}=typeRegion(body);if(spec.mode!=='api')throw new InputError();
   const secret=secretInput(body.key);const slot=slotInput(spec.type,body.slot);

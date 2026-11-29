@@ -1,5 +1,7 @@
 // Normalised observation helpers. Mirrors shared/collector.ts (a contract test keeps them aligned).
 // Percent is always REMAINING percent; null means unknown.
+import { accountEmail } from '../../shared/collector-accounts.ts';
+
 export const errorCodes = ['not_installed', 'timeout', 'login_required', 'invalid_response', 'upstream_error', 'rate_limited', 'internal_error'];
 export const maxResetCredits = 20;
 /** Expiry dates kept for available credits beyond the detail cap, so the count can still age. */
@@ -52,10 +54,11 @@ export function mergeWindows(previous, next) {
 }
 
 /** The exact JSON body sent to POST /api/ext/collect. */
-export function wireBody({ provider, account, observedAt, plan, windows, resetCredits, error }) {
+export function wireBody({ provider, account, accountEmail: rawEmail, observedAt, plan, windows, resetCredits, error }) {
   if (error) return { provider, account, observedAt, windows: [], error };
   // Stale values belong to an earlier read: they are sent as unknown, never as part of this one.
   const sent = windows.map(w => w.state === 'stale' ? { id: w.id, label: w.label, remainingPercent: null, resetsAt: null, state: 'unknown' } : w);
   // Pass credit details through so JSON preserves omitted expiry and explicit null.
-  return { provider, account, observedAt, ...(plan ? { plan } : {}), windows: sent, ...(resetCredits ? { resetCredits } : {}) };
+  const email = accountEmail(rawEmail);
+  return { provider, account, observedAt, ...(email ? { accountEmail: email } : {}), ...(plan ? { plan } : {}), windows: sent, ...(resetCredits ? { resetCredits } : {}) };
 }

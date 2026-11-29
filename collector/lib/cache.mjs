@@ -8,7 +8,7 @@ import { withLock } from './lock.mjs';
 import { mergeWindows } from './schema.mjs';
 
 export { ensureStateDir, writePrivate };
-export const cacheVersion = 2;
+export const cacheVersion = 3;
 export const stateDir = (env = process.env) => env.QUOTA_COLLECTOR_STATE_DIR || path.join(home(env), '.local', 'state', 'quota-collector');
 
 export function readCache(dir) {
@@ -19,8 +19,8 @@ export function readCache(dir) {
     const value = JSON.parse(readFileSync(fd, 'utf8'));
     if (Array.isArray(value?.accounts)) {
       if (value.version === cacheVersion) return value;
-      // v2 accepts both v1 window shapes. The next locked update persists the upgrade.
-      if (value.version === 1) return { ...value, version: cacheVersion };
+      // v3 accepts the old observations and window shapes. The next locked update persists the upgrade.
+      if (value.version === 1 || value.version === 2) return { ...value, version: cacheVersion };
     }
   } catch { /* missing or damaged: start empty, the next read refills it */ }
   finally { if (fd !== undefined) closeSync(fd); }
@@ -47,7 +47,7 @@ export function updateEntry(dir, provider, account, change, now = Date.now()) {
       entry = { provider, account, observation: null, observedAt: null, fetchedAt: null, lastAttemptAt: null, lastError: null, pushed: null };
       cache.accounts.push(entry);
     }
-    if (change(entry) === false) return entry;
+    if (change(entry, cache) === false) return entry;
     cache.updatedAt = new Date(now).toISOString();
     writePrivate(path.join(dir, 'latest.json'), `${JSON.stringify(cache, null, 2)}\n`);
     return entry;
@@ -60,7 +60,9 @@ export function recordSuccess(dir, observation, now = Date.now()) {
     if (!supersedes(entry.lastAttemptAt, written, now)) entry.lastAttemptAt = written;
     if (supersedes(entry.observedAt, at, now)) return;
     // Windows this read could not see keep their earlier value, marked stale with its own time.
-    entry.observation = { ...observation, windows: mergeWindows(entry.observation, observation) };
+    const previous = entry.observation;
+    const switched = previous?.accountEmail && observation.accountEmail && previous.accountEmail !== observation.accountEmail;
+    entry.observation = { ...observation, windows: mergeWindows(switched ? null : previous, observation) };
     entry.observedAt = at;
     entry.fetchedAt = written;
     if (!supersedes(entry.lastError?.at, at, now)) entry.lastError = null;

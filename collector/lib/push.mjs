@@ -6,7 +6,7 @@ export const maxBodyBytes = 32768;
 const backoff = [1000, 5000];
 const longestInlineWait = 60000;
 // The Worker's own error codes. Any other reply text stays out of the log.
-const workerCodes = new Set(['older_observation', 'unauthorized', 'forbidden', 'origin_rejected', 'rate_limited', 'json_required', 'body_too_large', 'invalid_json', 'invalid_input', 'invalid_date', 'invalid_provider', 'collector_card_limit', 'not_found', 'internal_error', 'auth_not_configured']);
+const workerCodes = new Set(['older_observation', 'unauthorized', 'forbidden', 'origin_rejected', 'rate_limited', 'json_required', 'body_too_large', 'invalid_json', 'invalid_input', 'invalid_date', 'invalid_provider', 'collector_card_limit', 'collector_account_inactive', 'not_found', 'internal_error', 'auth_not_configured']);
 
 export function retryAfterMs(header, now = Date.now()) {
   if (!header) return 60000;

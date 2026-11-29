@@ -332,3 +332,25 @@ describe('dashboard rendering and demo', () => {
   expect(parsed.windows[0].label).toBe('周额度');
  });
 });
+
+it('normalizes or drops observation emails at the wire boundary',()=>{
+ expect(parseCollect(codex({accountEmail:' user@example.com '})).accountEmail).toBe('user@example.com');
+ for(const accountEmail of [null,'','not-an-email','a@','a@@example.com','a@example.com\n','a\u200b@example.com',`${'a'.repeat(260)}@example.com`,123]){
+  expect(parseCollect(codex({accountEmail}))).not.toHaveProperty('accountEmail');
+ }
+ expect(parseCollect(failure({accountEmail:'user@example.com'}))).not.toHaveProperty('accountEmail');
+});
+
+it('keeps the collector card ID and display label when the account email changes',async()=>{
+ const e=env(), token=await pair(e);
+ const id=await collectorCardId('codex','Synthetic A');
+ const old=codex({observedAt:iso(-2000),accountEmail:'user@example.com'});
+ expect((await send(e,token,old)).status).toBe(200);
+ expect((await handleApi(operator(`/api/providers/${id}/account`,{accountLabel:'New display label'}),e)).status).toBe(200);
+ expect((await send(e,token,codex({observedAt:iso(-1000),accountEmail:'second@example.com',windows:[win('weekly',17)]}))).status).toBe(200);
+ const cards=await overview(e.DB,true);
+ expect(cards).toHaveLength(1);
+ expect(cards[0]).toMatchObject({id,accountLabel:'New display label',accountEmail:'second@example.com',snapshot:{items:[{id:'weekly_percent',amount:17}]}});
+ expect((await send(e,token,codex({accountEmail:'malformed'}))).status).toBe(200);
+ expect((await overview(e.DB,true))[0]).not.toHaveProperty('accountEmail');
+});

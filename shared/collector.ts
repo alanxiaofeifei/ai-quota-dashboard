@@ -1,5 +1,7 @@
 // Contract between the headless collector (collector/), the Worker and the UI.
 // Percent values are always REMAINING percent (0–100); null means unknown, never 0 or 100.
+import { accountEmail } from './collector-accounts';
+export { MAX_COLLECTOR_CARDS } from './collector-accounts';
 import { InputError, object, only, type ErrorCode, type QuotaItem } from './contracts';
 import { collectorISO, collectorProviders, collectorTargets, type CollectorProvider } from './collector-view';
 export { collectorProviders, collectorTargets, resetCreditView, RESET_CREDIT_EXPIRY_WARNING_MS, type CollectorProvider } from './collector-view';
@@ -15,7 +17,7 @@ export interface ResetCredit {title: string | null; status: CreditStatus; grante
 export interface ResetCredits {availableCount: number; nextExpiresAt: string | null; credits: ResetCredit[]; moreExpiries?: (string | null)[]}
 export interface CollectorWindow {id: string; label: string; remainingPercent: number | null; resetsAt: string | null; state: WindowState}
 export interface Observation {
- provider: CollectorProvider; account: string; observedAt: string; plan: string | null;
+ provider: CollectorProvider; account: string; accountEmail?: string; observedAt: string; plan: string | null;
  windows: CollectorWindow[]; resetCredits: Omit<ResetCredits, 'nextExpiresAt'> | null; error: CollectorError | null;
 }
 export interface CollectorCard {provider: CollectorProvider; account: string; error: CollectorError | null; attemptAt: string}
@@ -25,8 +27,6 @@ export const MAX_RESET_CREDITS = 20;
 export const MAX_MORE_EXPIRIES = 200;
 /** An unread window keeps its last value this long: longer than the longest (weekly) window. */
 export const STALE_RETENTION_MS = 8 * 24 * 3600 * 1000;
-/** Upper bound on automatically created cards, so a leaked device token cannot flood the dashboard. */
-export const MAX_COLLECTOR_CARDS = 16;
 
 function isoDate(value: unknown): string {
  const parsed = collectorISO(value);
@@ -55,7 +55,7 @@ function parseResetCredits(value: unknown): Observation['resetCredits'] {
 
 /** Strict whitelist parser for POST /api/ext/collect. */
 export function parseCollect(value: unknown, now = Date.now()): Observation {
- const b = object(value); only(b, ['provider', 'account', 'observedAt', 'plan', 'windows', 'resetCredits', 'error']);
+ const b = object(value); only(b, ['provider', 'account', 'accountEmail', 'observedAt', 'plan', 'windows', 'resetCredits', 'error']);
  if (!collectorProviders.includes(b.provider as CollectorProvider)) throw new InputError('invalid_provider');
  const provider = b.provider as CollectorProvider, account = text(b.account, 80), observedAt = isoDate(b.observedAt);
  if (Date.parse(observedAt) > now + 30000) throw new InputError('invalid_date');
@@ -87,7 +87,8 @@ export function parseCollect(value: unknown, now = Date.now()): Observation {
  });
  // An observation with nothing readable must be sent as an error, keeping the last good values.
  if (!windows.some(w => w.state !== 'unknown')) throw new InputError();
- return {provider, account, observedAt, plan, windows, resetCredits: parseResetCredits(b.resetCredits), error: null};
+ const email = accountEmail(b.accountEmail);
+ return {provider, account, ...(email ? {accountEmail: email} : {}), observedAt, plan, windows, resetCredits: parseResetCredits(b.resetCredits), error: null};
 }
 
 /** Snapshot items in a stable order (the provider's window table), labelled by item id for translation. */

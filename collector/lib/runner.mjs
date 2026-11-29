@@ -2,6 +2,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { ensureStateDir, findEntry, readCache, recordFailure, recordSuccess, supersedes, updateEntry } from './cache.mjs';
 import { readToken } from './config.mjs';
+import { collectorAccounts } from './roster.mjs';
 import { pushObservation } from './push.mjs';
 import { CollectError, errorCodes } from './schema.mjs';
 
@@ -48,8 +49,10 @@ export async function collectAccount(config, dir, target, options) {
   if (!options.print || costly) {
     const started = now();
     let reserved = false;
-    updateEntry(dir, provider, account.label, entry => {
-      if (!force && dueIn(entry, spacing, started)) return false;
+    updateEntry(dir, provider, account.label, (entry, cache) => {
+      // Claude uses one CLI login even if the configured label changes.
+      const relevant = costly ? cache.accounts.filter(other => other.provider === provider) : [entry];
+      if (!force && relevant.some(other => dueIn(other, spacing, started))) return false;
       entry.lastAttemptAt = new Date(started).toISOString();
       reserved = true;
     }, started);
@@ -123,7 +126,9 @@ export async function pushPending(dir, config, due, { fetch, sleep, signal, log:
 
 export async function runOnce(config, dir, options) {
   ensureStateDir(dir);
-  const all = targets(config, options.providers).filter(t => !options.provider || t.provider === options.provider);
+  const accounts = await collectorAccounts(config, dir, options);
+  if (options.signal?.aborted) return { failed: 0, push: 'disabled' };
+  const all = targets({ ...config, accounts }, options.providers).filter(t => !options.provider || t.provider === options.provider);
   const { failed, skipped } = await collectInto(config, dir, all, options);
   const push = options.push ? await pushPending(dir, config, all, options) : { status: 'disabled' };
   if (options.push && !config.dashboardUrl) options.log('push_disabled', { reason: 'no_dashboard_url' });
@@ -133,18 +138,25 @@ export async function runOnce(config, dir, options) {
 export async function runLoop(config, dir, options) {
   const { signal, providers, now = Date.now, wait = (ms, s) => delay(ms, undefined, { signal: s }) } = options;
   ensureStateDir(dir);
-  const state = {}, all = targets(config, providers);
+  const state = {};
+  let all = [];
   const entry = t => findEntry(readCache(dir), t.provider, t.account.label);
   // Kept in memory as well, so a read-only cache cannot turn the loop into a busy loop.
   const attempted = new Map();
+  const key = t => JSON.stringify([t.provider, t.account.label]);
   const remaining = t => {
     const minutes = interval(config, t, providers), time = now();
-    return Math.max(dueIn(entry(t), minutes, time), dueIn(attempted.get(t), minutes, time));
+    return Math.max(dueIn(entry(t), minutes, time), dueIn(attempted.get(key(t)), minutes, time));
   };
   while (!signal.aborted) {
     try {
+      const accounts = await collectorAccounts(config, dir, options, state);
+      if (signal.aborted) break;
+      all = targets({ ...config, accounts }, providers);
+      const active = new Set(all.map(key));
+      for (const previous of attempted.keys()) if (!active.has(previous)) attempted.delete(previous);
       const due = all.filter(t => !remaining(t));
-      for (const t of due) attempted.set(t, { lastAttemptAt: new Date(now()).toISOString() });
+      for (const t of due) attempted.set(key(t), { lastAttemptAt: new Date(now()).toISOString() });
       await collectInto(config, dir, due, { ...options, scheduled: true });
       if (options.push) await pushPending(dir, config, all, { ...options, state });
     } catch (error) {
@@ -153,6 +165,6 @@ export async function runLoop(config, dir, options) {
     }
     if (signal.aborted) break;
     const next = all.length ? Math.min(...all.map(remaining)) : 900000;
-    try { await wait(Math.min(Math.max(next, 1000), 900000), signal); } catch { break; }
+    try { await wait(Math.min(Math.max(next, 1000), config.dashboardUrl ? 60000 : 900000), signal); } catch { break; }
   }
 }

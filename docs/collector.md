@@ -8,17 +8,25 @@
 
 | provider | 命令 | 窗口 | 默认 / 允许间隔 |
 | --- | --- | --- | --- |
-| `codex` | `codex app-server`（stdio JSON-RPC：`initialize` → `initialized` → `account/rateLimits/read`），读完即结束子进程，超时 20 秒 | `five_hour`（300 分钟）、`weekly`（10080 分钟），账户只返回哪个就显示哪个；另有套餐和重置券 | 10 / 5–15 分钟 |
+| `codex` | `codex app-server`（stdio JSON-RPC：`initialize` → `initialized` → `account/read` 与 `account/rateLimits/read`），读完即结束子进程，超时 20 秒 | `five_hour`（300 分钟）、`weekly`（10080 分钟），账户只返回哪个就显示哪个；另有套餐和重置券 | 10 / 5–15 分钟 |
 | `antigravity` | `agy --print "/usage"`，关闭标准输入，超时 15 秒 | `gemini_weekly`、`gemini_five_hour`、`claude_gpt_weekly`、`claude_gpt_five_hour` | 10 / 5–15 分钟 |
 | `claude` | `bash -lc 'claude -p ok --model haiku --output-format stream-json --verbose --no-session-persistence'`，在临时目录启动，超时 90 秒 | `five_hour`、`weekly`、可选 `weekly_opus`、`weekly_sonnet` | 45 / 最低 30 分钟 |
 
-采集器只运行这些命令，CLI 自行处理登录。Codex 和 Antigravity 直接查询额度。请先完成要启用的 CLI 的登录。
+CLI 自行处理登录。Codex 和 Antigravity 直接查询额度。启用账号后由所有者在采集机完成登录。
+
+### 账号邮箱
+
+- Codex 在同一个 app-server 进程查询额度和 `account/read`（`refreshToken:false`）。只有 `account.type` 为 `chatgpt` 且 `account.email` 有效时显示邮箱。API Key 登录、邮箱为空或查询失败时显示账户标签。[app-server 协议验收记录](phase-0.md#3-codex-的限定真实验证方案)
+- Claude Code 同一次采集也运行 `bash -lc 'claude auth status --json'`。状态命令不消耗模型请求。确认未登录时直接报告需要登录。2026-11-29 观察到的 JSON 没有邮箱字段，所以显示标签。若未来输出包含有效的顶层 `email` 且已登录，才显示邮箱。[Claude Code CLI 参考](https://code.claude.com/docs/en/cli-reference#cli-commands)
+- Antigravity 的 `agy --print "/usage"` 是额度表，当前没有邮箱字段，所以显示标签。交互状态行 hook 的邮箱字段不用于无头采集。[Antigravity 状态行](https://antigravity.google/docs/cli/statusline/)
+
+邮箱跟随成功观测，另存为 `accountEmail`。Access 总览和设置会显示有效邮箱。配置标签继续作为卡片身份，邮箱变化沿用同一张卡。缺失或无效邮箱时显示标签。设备摘要、`quota`、`--print`、日志和账号名单均不输出邮箱。
 
 Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包括 `PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE LC_MESSAGES TZ TERM TMPDIR`、`XDG_{CONFIG,DATA,STATE,CACHE}_HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS`、代理变量（`HTTP(S)_PROXY NO_PROXY ALL_PROXY` 及小写）、`SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS`。Codex 另加 `CODEX_HOME`。配置独立 `home` 的 Antigravity 账户会去掉四个 `XDG_*_HOME` 覆盖。
 
 ### Claude Code
 
-每次采集发送一条简短的 Haiku 请求 `ok`，消耗一条请求的额度。登录 shell 从自己的启动环境加载 `CLAUDE_CODE_OAUTH_TOKEN`，并需要能在其 PATH 中找到 `claude`。采集器只向 shell 提供 `HOME PATH USER LANG TERM TMPDIR`，不会从自身环境传入令牌或读取 CLI 的凭据文件。配置的 `accounts.claude` 最多一个账户，使用该登录 shell 的 Claude 登录。
+读取额度时发送一条简短的 Haiku 请求 `ok`，消耗一条请求的额度。登录 shell 从自己的启动环境加载 `CLAUDE_CODE_OAUTH_TOKEN`，并需要能在其 PATH 中找到 `claude`。采集器只向 shell 提供 `HOME PATH USER LANG TERM TMPDIR`，不会从自身环境传入令牌或读取 CLI 的凭据文件。配置的 `accounts.claude` 最多一个账户，使用该登录 shell 的 Claude 登录。
 
 采集器按行读取 stream-json，取最后一条含 `rate_limit_info.unifiedWindows` 的 `rate_limit_event`。`five_hour` 对应「5 小时」，`seven_day` 对应「周额度」，模型专属的 `seven_day_opus` / `seven_day_sonnet` 显示为各自的周额度。已用比例换算为 0–100 的剩余百分比并四舍五入到一位小数。窗口耗尽或明确拒绝时，剩余 0% 仍是有效观测。即使请求返回错误，只要事件带有可读窗口，采集仍成功。套餐仅取流中已识别的套餐字段。
 
@@ -43,7 +51,7 @@ Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包�
    node collector/collect.mjs --once
    ```
 
-部署顺序：先部署包含 `/api/ext/collect` 的 Worker，再启动采集器。沿用现有的 `/api/ext/*` Access Bypass 与设备鉴权，**没有新迁移、新绑定或新密钥**。
+集成者先应用新增的 D1 迁移 `0004_collector_accounts.sql`，再部署 Worker 并更新采集器。沿用现有的 `/api/ext/*` Access Bypass、D1 绑定和设备令牌。
 
 ## 配置
 
@@ -68,10 +76,20 @@ Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包�
 - `dashboardUrl` 与 `tokenFile` 必须同时出现或同时省略（省略时只写本机缓存）。仅接受 HTTPS（本机调试允许 `http://localhost`）。
 - `tokenFile` 相对路径以配置文件所在目录为基准。文件只要对组或其他用户可读写（`mode & 077`）、属于其他用户、是符号链接或不是普通文件就拒绝使用。
 - `intervals` 单位为分钟。超出允许范围、出现未知键（包括把 `token` 直接写进配置）都会报错退出。
-- 已有配置中，某个 provider 不写账户即停用。`label` 是看板上的账户标签，请不要填邮箱等个人信息。
+- 启动和离线后备配置中，某个 provider 不写账户即停用。`label` 是看板上的账户标签，请不要填邮箱等个人信息。
 - **改动 `label` 会在看板上建立一张新卡片**（卡片按 provider + 标签识别）。在看板上改「账户标签」只改显示名，不影响采集器匹配。
 - 完全没有配置文件时：读取默认登录、账户标签「默认账户」、不推送。
 - 配置只在启动时读取，修改后重启 loop。
+
+## 设置与账号名单
+
+1. 用 Cloudflare Access 登录，打开「设置 → 账号管理 → 添加账号」。选择服务商，输入该服务商下唯一且沿用既有拼写的标签。Antigravity 必须填写独立 HOME，支持绝对路径与 `~/…`。采集器在自己的主目录下展开 `~`，并检查实际目录没有与其他账号或主 HOME 重合。
+2. Codex 与 Claude Code 各支持登记一条，使用采集机上当前 CLI 登录。需要登录时，由所有者在运行采集器的 Linux 用户下执行 `codex login` 或在登录 shell 中执行 `claude auth login`。本采集器没有接入这两个 CLI 的多登录管理。Antigravity 按保存后显示的命令完成下方 [独立 HOME 登录](#agy-login)。
+3. 可确认停用、重新启用或移除。停用会跳过该账号并隐藏卡片。移除后名单隐藏，观测和标签保留；当前界面未提供恢复移除条目的操作。名单与自动创建的卡片共用 16 个名额，保留的旧卡片仍计入上限。
+
+设置保存第一条账号后，已配对的采集器改用看板名单。升级时请登记采集机原配置中要继续读取的所有账号，保留 provider 和标签以沿用原卡片。Antigravity 已有独立 HOME 时填原路径；使用主 HOME 的旧项需单独建立一个隔离目录并由所有者登录。看板无法从旧读数恢复本地 HOME 配置。
+
+设置里的名单由 `GET /api/ext/collector-accounts` 通过设备令牌拉取（无邮箱）。`--once` 启动时拉取一次；`--loop` 启动后最多每 60 秒拉取一次，遵守 429 的 `Retry-After`。连接失败用同一看板上一次成功保存的 `collector-accounts.json`（状态目录内，0600），冷启动且从未取得有效名单时才用本机 `config.json` 的 `accounts`。停用项和已移除项都不启动 CLI；曾启用管理但现为空的名单仍有效。未连接看板时继续使用本机配置。可用 `--once --no-push` 拉取名单并在本地采集核对。
 
 <a id="agy-login"></a>
 
@@ -88,8 +106,8 @@ Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包�
    ```
 
 2. 复制终端打印的 Google 登录 URL，在已登录第二个 Google 账户的浏览器资料中打开。选中第二个账户并完成授权，把浏览器显示的授权码粘贴回 `agy` 终端。确认登录成功后退出 `agy`。
-3. 在 `config.json` 的 `accounts.antigravity` 数组中保留原账户并追加 `{"label":"Google 账号 2","home":"/home/<user>/.agy-account2"}`，把 `/home/<user>` 替换为采集机上实际的主目录。每个标签对应一份独立缓存和一张看板卡片。
-4. 重启 loop 前可用 `node collector/collect.mjs --print` 在本机核对两个标签及各自的读数。若卡片显示「需要登录」，用该账户配置的 `HOME` 重做上述登录。相同登录存储只靠独立 HOME 能否隔离，仍需所有者用真实账户核对。本阶段覆盖两个独立 HOME 的模拟 CLI、缓存和看板链路。
+3. 已在设置登记时，等待采集器刷新名单，或运行 `node collector/collect.mjs --once --no-push` 读取后，再用 `--print` 核对各标签的读数。未连接看板时，将标签和独立 HOME 填入本机 `accounts.antigravity`，重启常驻采集器。
+4. 若卡片显示「需要登录」，使用该账号的独立 HOME 重做以上步骤。两个真实登录是否隔离由所有者核对；本阶段使用模拟 CLI 验证两个 HOME 的参数、缓存与采集行为。
 
 ## 运行
 
@@ -97,9 +115,9 @@ Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包�
 | --- | --- |
 | `--once` | 采集账户、写缓存、推送。Claude 遵守配置间隔，`--provider <name>` 可限定服务商。此次任一读取或推送失败时退出码 1 |
 | `--loop` | 常驻，按各 provider 间隔读取；单实例 |
-| `--print` | 向标准输出打印归一化 JSON，不推送。Claude 在间隔内使用缓存，到期后采集并写缓存 |
+| `--print` | 按已缓存名单或本机配置打印归一化 JSON，不联网读取名单或推送。Claude 在间隔内使用缓存，到期后采集并写缓存 |
 | `--force` | 搭配 `--once` / `--print`，跳过 Claude 间隔 |
-| `--no-push` | 搭配 `--once` / `--loop`，只更新本机缓存 |
+| `--no-push` | 搭配 `--once` / `--loop`，只拉取名单和更新本机缓存，不推送观测 |
 | `--pair` | 从标准输入读配对码 |
 | `--is-running` | loop 在运行则退出码 0，否则 1 |
 
@@ -132,6 +150,7 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
 {
   "provider": "codex",            // codex | antigravity | claude
   "account": "默认账户",
+  "accountEmail": "user@example.com", // 可省略，CLI 明确返回且有效时才附带
   "observedAt": "2030-01-01T00:00:00.000Z",
   "plan": "pro",                  // 可省略
   "windows": [
@@ -161,7 +180,7 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
 `~/.local/state/quota-collector/latest.json`（目录 0700、文件 0600、原子替换；可用 `QUOTA_COLLECTOR_STATE_DIR` 改目录）。供 `quota` CLI 读取，格式带版本号：
 
 ```jsonc
-{ "version": 2, "updatedAt": "…", "accounts": [ {
+{ "version": 3, "updatedAt": "…", "accounts": [ {
   "provider": "codex", "account": "默认账户",
   "observation": { /* 最后一次成功读数，没有成功过则为 null */ },
   "observedAt": "…", "fetchedAt": "…", "lastAttemptAt": "…",  // Claude 启动请求前也会更新 lastAttemptAt
@@ -170,7 +189,7 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
 } ] }
 ```
 
-v2 的窗口可用 `state: "stale"` 并带原始 `observedAt`。读取 v1 时在内存中升级，保留读数、时间、失败状态和推送标记，下一次持锁更新时原子写入 v2。升级前缓存中已有的 `expiresAt: null` 无法反推出字段是否曾被省略，下一次成功读取会更新券明细。
+窗口可用 `state: "stale"` 并带原始 `observedAt`。v3 的成功观测可保存 `accountEmail`，以便重试推送。读取 v1 或 v2 时在内存中升级，保留读数、时间、失败状态和推送标记，下一次持锁更新时原子写入 v3。升级前缓存中已有的 `expiresAt: null` 无法反推出字段是否曾被省略，下一次成功读取会更新券明细。
 
 缓存条目只向前走：较旧的观测或失败不会覆盖较新的（存下的时间若来自未来，例如时钟回拨，则不阻挡）。读取缓存的程序必须结合 `observedAt`、`lastError`、各窗口的 `state`（`stale` 带自己的 `observedAt`）和 `resetsAt` 判断新鲜度：过期、沿用或已过重置时间的数值需要重新确认。
 

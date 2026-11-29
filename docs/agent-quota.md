@@ -21,12 +21,14 @@ export PATH="$HOME/.local/bin:$PATH"
 | `quota --json` | 输出版本化 JSON，含同一套规则产生的告警。 |
 | `quota --watch` | 每 30 秒重读本机缓存，Ctrl+C 退出。 |
 | `quota check <provider> [--window id] [--min-percent N]` | 默认门槛 10%。Codex 和 Claude 默认检查 5 小时和周窗口。Antigravity 默认检查 Gemini、Claude+GPT 两个池各自的 5 小时和周窗口，建议为实际使用的池指定窗口。检查所选服务商的所有缓存账户。 |
-| `quota refresh [provider]` | 主动运行采集器一次，只更新本机缓存。Codex / Antigravity 同一账户最短 5 分钟，Claude 最短 30 分钟，成功和失败均计入。省略服务商会尝试所有已配置账户，受限的账户跳过。 |
+| `quota refresh [provider]` | 主动运行采集器一次。已配对时读取名单，额度只更新本机缓存。Codex / Antigravity 同一账户最短 5 分钟，Claude 最短 30 分钟，成功和失败均计入。省略服务商会尝试所有已配置账户，受限的账户跳过。 |
 | `quota refresh claude --force` | 显式跳过 Claude 的最短间隔。每次 Claude 采集消耗一条 Haiku 请求。 |
 
 退出码：`check` 的 **0** 表示所有所选窗口均达标（≥ 门槛），**10** 表示读数均可确认、至少一项低于门槛，**20** 表示至少一项缺失、停用、过期、失败、重置待确认或缓存不可读。**2** 表示参数错误。表格和 JSON 有匹配的缓存条目时退出 **0**，没有时退出 **20**（JSON 仍输出空数组）。刷新中账户未启用、受限或采集失败时退出 **20**。
 
 ### 本机 JSON v1
+
+采集器邮箱仅在 Access 总览与账号管理中展示。`quota` 输出与设备摘要使用配置标签，均不含邮箱。
 
 ```text
 {

@@ -8,12 +8,14 @@ import { collectorTargets, resetCreditView } from '../../shared/collector';
 import { collectorHeartbeat, overviewAlertEntry } from '../../shared/overview-alerts';
 import { quotaAlerts, sortQuotaAlerts, type QuotaAlert } from '../../shared/quota-alerts';
 import { CollectorErrorMessage, CollectorWindows, ResetCreditsRow } from './CollectorCard';
+import { Settings } from './Settings';
 import { SyncDialog,type SyncConfig } from './SyncDialog';
 import { api, ApiError } from './api';
 import { amount, duration, timestamp } from './format';
 type Overview={mode:string;providers:Provider[]};
 type Modal={kind:'add'|'key'|'manual'|'account';provider?:Provider};
 export function App() {
+ const settings=location.pathname==='/settings'||location.pathname==='/settings/';
  const [locale,setLocale]=useState(()=>localStorage.getItem('quota-lang')==='en'?'en':'zh-CN');
  const [theme,setTheme]=useState(()=>localStorage.getItem('quota-theme')==='light'?'light':'dark');
  const [data,setData]=useState<Overview|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -21,22 +23,22 @@ export function App() {
  const [syncOpen,setSyncOpen]=useState(()=>new URLSearchParams(location.search).get('pair')==='1'),[sync,setSync]=useState<SyncConfig>({sources:[],devices:[],statuses:[]});
  const alerts=syncAlerts(sync.sources,sync.statuses,sync.devices,now);
  const loadSync=async()=>setSync(await api<SyncConfig>('/api/extension'));
- useEffect(()=>{void loadSync().catch(()=>{});const timer=setInterval(()=>{void loadSync().catch(()=>{});void load().catch(()=>{})},30000);return()=>clearInterval(timer)},[]);
+ useEffect(()=>{if(settings)return;void loadSync().catch(()=>{});const timer=setInterval(()=>{void loadSync().catch(()=>{});void load().catch(()=>{})},30000);return()=>clearInterval(timer)},[]);
  const text=locale==='en'?en:zh;const t=(key:string)=>text[key as keyof typeof text]??key;
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('quota-theme',theme)},[theme]);
  useEffect(()=>{document.documentElement.lang=locale;document.title=`Quota AI · ${text.title}`;localStorage.setItem('quota-lang',locale)},[locale,text.title]);
- useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return ()=>clearInterval(timer)},[]);
+ useEffect(()=>{if(settings)return;const timer=setInterval(()=>setNow(Date.now()),1000);return ()=>clearInterval(timer)},[]);
  const load=async()=>{const result=await api<Overview>('/api/overview');setData(result);return result};
- useEffect(()=>{let alive=true;void (async()=>{
+ useEffect(()=>{if(settings)return;let alive=true;void (async()=>{
   try{const result=await api<Overview>('/api/overview');if(!alive)return;setData(result);
    if(result.mode!=='demo' && result.providers.some(p=>preset(p.type).mode==='api'&&p.credential.configured&&isStale(p.snapshot)&&p.nextAllowedFetch<=Date.now())){
-    setBusy(true);try{const refreshed=await api<{providers:Provider[]}>('/api/refresh',{});if(alive)setData({...result,providers:refreshed.providers})}finally{if(alive)setBusy(false)}
+    setBusy(true);try{await api('/api/refresh',{});if(alive){const refreshed=await api<Overview>('/api/overview');if(alive)setData(refreshed)}}finally{if(alive)setBusy(false)}
    }
   }catch(e){if(alive)setError(e instanceof ApiError?e.code:'internal_error')}
  })();return ()=>{alive=false}},[]);
  async function refresh(id?:string) {
   if(data?.mode==='demo'){setNotice('demo_read_only');return}
-  setBusy(true);setError('');try{const result=await api<{providers:Provider[]}>('/api/refresh',id?{id}:{});setData(d=>d?{...d,providers:result.providers}:d)}catch(e){setError(e instanceof ApiError?e.code:'internal_error')}finally{setBusy(false)}
+  setBusy(true);setError('');try{await api('/api/refresh',id?{id}:{});await load()}catch(e){setError(e instanceof ApiError?e.code:'internal_error')}finally{setBusy(false)}
  }
  const providers=data?.providers??[];
  const creditView=(p:Provider)=>p.snapshot?.source==='collector'&&p.snapshot.facts.resetCredits?resetCreditView(p.snapshot.facts.resetCredits,now):null;
@@ -47,33 +49,44 @@ export function App() {
  }));
  const panelAlerts=sortQuotaAlerts(Array.from(byCard.values()).flat());
  const cardsByAlert=new Map(providers.flatMap(p=>(byCard.get(p.id)??[]).map(a=>[a.id,p] as const)));
- const severityLabel=(a:QuotaAlert)=>a.severity==='critical'?locale==='en'?'Critical':'紧急':locale==='en'?'Warning':'警告';
+ const severityLabel=(a:QuotaAlert)=>a.severity==='critical'?locale==='en'?'Critical':'严重':locale==='en'?'Warning':'警告';
  const windowLabel=(p:Provider,a:QuotaAlert)=>a.window?t(p.collector?collectorTargets[p.collector.provider].windows[a.window]?.item??a.window:a.window):null;
  const needsAttention=(p:Provider)=>cardState(p,now)!=='healthy'||!!byCard.get(p.id)?.length||alerts.some(a=>a.providerId===p.id||a.state==='extension_offline'&&sync.sources.some(s=>s.enabled&&s.providerId===p.id));const attention=providers.filter(needsAttention).length;
  const filtered=providers.slice().sort((a,b)=>a.type.localeCompare(b.type)||(a.accountLabel??'默认账户').localeCompare(b.accountLabel??'默认账户')).filter(p=>filter==='all'||filter==='attention'&&needsAttention(p)||filter==='api'&&preset(p.type).mode==='api'||filter==='subscription'&&preset(p.type).mode==='manual');
  const apiCount=providers.filter(p=>preset(p.type).mode==='api').length;
  return <div className="shell">
   <header className="topbar"><a href="/" className="brand" aria-label="Quota AI"><span className="brand-icon">q<span>·</span></span><span>Quota<span className="brand-light"> AI</span><small>PERSONAL ALLOWANCE</small></span></a>
-   <div className="top-actions"><a className="attention-link" href="#attention">{text.attentionList} <strong>{attention}</strong></a><span className="instance"><i/>{data?.mode==='demo'?text.demo:text.private}</span><button className="icon-button" onClick={()=>setLocale(locale==='en'?'zh-CN':'en')} aria-label={locale==='en'?'切换中文':'Switch to English'}>{locale==='en'?'中文':'EN'}</button><button className="icon-button" onClick={()=>setTheme(theme==='dark'?'light':'dark')} aria-label={theme==='dark'?text.light:text.dark}>{theme==='dark'?'☼':'☾'}</button></div>
+   <div className="top-actions">{!settings&&<a className="attention-link" href="#attention">{text.attentionList} <strong>{attention}</strong></a>}<a className="settings-link" href={settings?'/':'/settings'}>{settings?(locale==='en'?'Overview':'总览'):(locale==='en'?'Settings':'设置')}</a>{!settings&&<span className="instance"><i/>{data?.mode==='demo'?text.demo:text.private}</span>}<button className="icon-button" onClick={()=>setLocale(locale==='en'?'zh-CN':'en')} aria-label={locale==='en'?'切换中文':'Switch to English'}>{locale==='en'?'中文':'EN'}</button><button className="icon-button" onClick={()=>setTheme(theme==='dark'?'light':'dark')} aria-label={theme==='dark'?text.light:text.dark}>{theme==='dark'?'☼':'☾'}</button></div>
   </header>
-  <main><section className="intro"><div><p className="eyebrow">{text.eyebrow}</p><h1>{text.headline}</h1><p className="subtitle">{text.subtitle}</p></div><div className="intro-actions"><button className="secondary" disabled={busy} onClick={()=>void refresh()}><span className={busy?'spin':''}>↻</span> {text.refresh}</button><button className="secondary" onClick={()=>setSyncOpen(true)}>{text.connectExtension}</button><button className="primary" onClick={()=>setModal({kind:'add'})}>＋ {text.add}</button></div></section>
-   {data?.mode==='demo'&&<aside className="demo-banner"><span className="badge">DEMO</span><p>{text.demoNote}</p><span className="demo-spark">✧</span></aside>}
+  {settings?<Settings locale={locale}/>:<main>
    <div id="attention">
    {panelAlerts.length>0&&<aside className="attention-panel" aria-labelledby="attention-title">
     <h2 id="attention-title">{text.attentionList}</h2>
     <ul>{panelAlerts.map(a=>{
      const p=cardsByAlert.get(a.id)!;
+     const expiry=a.id.startsWith('credits_expiring:');
+     const itemId=a.window && (p.collector?collectorTargets[p.collector.provider].windows[a.window]?.item:a.window);
+     const item=itemId?p.snapshot?.items.find(i=>i.id===itemId&&i.unit==='percent'):undefined;
+     const window=windowLabel(p,a)??(expiry?text.resetCreditsLabel:locale==='en'?'Account status':'账户状态');
+     const credits=expiry?creditView(p):null;
+     const value=credits?`${credits.availableCount} ${text.creditsAvailable}`:item?.state==='disabled'?text.windowDisabled:item?.amount==null?text.unknown:
+      Number(item.amount)===0?(locale==='en'?'Allowance exhausted':'额度已用尽'):`${text.remaining} ${amount(item,locale)}`;
      return <li key={a.id} data-severity={a.severity}>
-      <span className="severity-mark" role="img" aria-label={severityLabel(a)}/>
-      <div><div className="attention-account">{p.label} · {a.account}{a.window&&` · ${windowLabel(p,a)}`}</div>
-       <div className="attention-message">{a.message}{a.resetsAt&&<> · <time dateTime={a.resetsAt} title={timestamp(a.resetsAt,locale)}>{a.id.startsWith('credits_expiring:')?text.nearestExpiry:text.reset} {duration(Date.parse(a.resetsAt)-now)}</time></>}</div>
-      </div>
+      <div className="attention-account"><strong>{p.label}</strong><span className="attention-severity">{severityLabel(a)}</span></div>
+      <div className="attention-identity">{p.accountEmail??a.account}</div>
+      <div className="attention-message"><span>{window}</span><strong>{value}</strong></div>
+      {!item&&<p className="attention-reason">{a.message}</p>}
+      <div className="attention-reset">{a.resetsAt?<time dateTime={a.resetsAt} title={a.resetsAt}>
+       {expiry?text.nearestExpiry:text.reset} · {duration(Date.parse(a.resetsAt)-now)} · {timestamp(a.resetsAt,locale,Intl.DateTimeFormat().resolvedOptions().timeZone)}
+      </time>:text.noReset}</div>
      </li>;
     })}</ul>
    </aside>}
+   </div>
+   <section className="intro"><div><p className="eyebrow">{text.eyebrow}</p><h1>{text.headline}</h1><p className="subtitle">{text.subtitle}</p></div><div className="intro-actions"><button className="secondary" disabled={busy} onClick={()=>void refresh()}><span className={busy?'spin':''}>↻</span> {text.refresh}</button><button className="secondary" onClick={()=>setSyncOpen(true)}>{text.connectExtension}</button><button className="primary" onClick={()=>setModal({kind:'add'})}>＋ {text.add}</button></div></section>
+   {data?.mode==='demo'&&<aside className="demo-banner"><span className="badge">DEMO</span><p>{text.demoNote}</p><span className="demo-spark">✧</span></aside>}
    {alerts.length>0&&<aside className="alert" role="alert"><strong>{text.syncAttention}</strong>{alerts.map((a,i)=><p key={i}>{sync.sources.find(s=>s.id===a.sourceId)?.label} · {t(a.state)} {a.url&&<a href={a.url} target="_blank" rel="noopener noreferrer">{a.state==='login_required'?text.relogin:text.reteach} ↗</a>}</p>)}<button onClick={()=>setSyncOpen(true)}>{text.connectExtension}</button></aside>}
    <section className="summary"><div><span className="summary-dot"/><strong>{attention}</strong> {text.need}<span className="divider">/</span>{providers.length} {text.providers}</div><span>{apiCount} {text.apiCount} <span className="divider">·</span> {providers.length-apiCount} {text.subCount}</span></section>
-   </div>
    <nav className="filters" aria-label={text.title}>{['all','attention','api','subscription'].map(f=><button key={f} aria-pressed={filter===f} className={filter===f?'selected':''} onClick={()=>setFilter(f)}>{t(f)}<span>{f==='all'?providers.length:f==='attention'?attention:f==='api'?apiCount:providers.length-apiCount}</span></button>)}</nav>
    {error&&<div className="alert" role="alert">{t(error)} <button onClick={()=>{setError('');void load().catch(()=>setError('internal_error'))}}>{text.retry}</button></div>}
    {notice&&<div className="notice" role="status">{t(notice)}<button aria-label={text.close} onClick={()=>setNotice('')}>×</button></div>}
@@ -83,7 +96,7 @@ export function App() {
     const state=cardState(p,now),spec=preset(p.type),items=p.snapshot?.items??[],first=items[0],collected=p.snapshot?.source==='collector',credits=creditView(p);const cardAlerts=alerts.filter(a=>a.providerId===p.id||a.state==='extension_offline'&&sync.sources.some(s=>s.enabled&&s.providerId===p.id));
     const observed=p.snapshot?Date.parse(p.snapshot.observedAt):null;
     const age=observed===null?text.unknown:now-observed<60000?text.now:`${duration(now-observed)} ${text.age}`;
-    return <article key={p.id} className={`card ${state}`}><div className="card-heading"><div className={`provider-icon provider-${p.type}`}>{p.type==='chatgpt'?'◎':p.type==='claude'?'✳':p.type==='gemini'?'✦':p.type==='antigravity'?'▲':p.label.charAt(0)}</div><div className="provider-heading"><h2>{p.label}</h2><small>{p.accountLabel??'默认账户'}</small><p>{spec.mode==='api'?'API':text.subscription}{spec.regions?` · ${p.region.toUpperCase()}`:''}</p></div><span className="source-badge">{p.source==='api'?'API':t(p.source)}</span></div>
+    return <article key={p.id} className={`card ${state}`}><div className="card-heading"><div className={`provider-icon provider-${p.type}`}>{p.type==='chatgpt'?'◎':p.type==='claude'?'✳':p.type==='gemini'?'✦':p.type==='antigravity'?'▲':p.label.charAt(0)}</div><div className="provider-heading"><h2>{p.label}</h2><small>{p.accountEmail??p.accountLabel??'默认账户'}</small><p>{spec.mode==='api'?'API':text.subscription}{spec.regions?` · ${p.region.toUpperCase()}`:''}</p></div><span className="source-badge">{p.source==='api'?'API':t(p.source)}</span></div>
      {((collected&&p.snapshot?.facts.plan)||!!byCard.get(p.id)?.length)&&<div className="card-tags">
       {collected&&p.snapshot?.facts.plan&&<span className="plan-tag">{text.plan} · {p.snapshot.facts.plan}</span>}
       {byCard.get(p.id)?.map(a=><span key={a.id} className="quota-alert-badge" data-severity={a.severity} title={severityLabel(a)}>{a.window&&`${windowLabel(p,a)} · `}{a.message}</span>)}
@@ -109,9 +122,9 @@ export function App() {
     </article>
    })}</section>
    <footer><span className="footer-mark">q.</span><p>{text.footer}</p><span>Asia/Taipei · {Intl.DateTimeFormat().resolvedOptions().timeZone}</span></footer>
-  </main>
-  {syncOpen&&<SyncDialog providers={providers} en={locale==='en'} demo={data?.mode==='demo'} onClose={()=>setSyncOpen(false)} onSaved={loadSync}/>}
-  {modal&&<Editor modal={modal} locale={locale} demo={data?.mode==='demo'} onClose={()=>setModal(null)} onSaved={async()=>{setNotice('saved');await load()}}/>}
+  </main>}
+  {!settings&&syncOpen&&<SyncDialog providers={providers} en={locale==='en'} demo={data?.mode==='demo'} onClose={()=>setSyncOpen(false)} onSaved={loadSync}/>}
+  {!settings&&modal&&<Editor modal={modal} locale={locale} demo={data?.mode==='demo'} onClose={()=>setModal(null)} onSaved={async()=>{setNotice('saved');await load()}}/>}
  </div>;
 }
 function Editor({modal,locale,demo,onClose,onSaved}:{modal:Modal;locale:string;demo:boolean;onClose:()=>void;onSaved:()=>Promise<void>}) {

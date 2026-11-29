@@ -1,4 +1,5 @@
 // Codex: `codex app-server` JSON-RPC over stdio, method account/rateLimits/read. No model call.
+import { accountEmail } from '../../shared/collector-accounts.ts';
 import { cliEnv, runCli } from '../lib/exec.mjs';
 import { CollectError, classifyFailure, epoch, maxMoreExpiries, maxResetCredits, percent, window } from '../lib/schema.mjs';
 
@@ -59,10 +60,14 @@ export function parseRateLimits(result, now = Date.now()) {
   return { plan, windows, resetCredits: resetCredits(result.rateLimitResetCredits, now) };
 }
 
+export function parseAccount(result) {
+  return result?.account?.type === 'chatgpt' ? accountEmail(result.account.email) : null;
+}
+
 export async function collect({ signal, env = process.env, cwd, command = 'codex', args = ['app-server'], timeoutMs = 20000 } = {}) {
-  let read = 0, step = 1;
+  let read = 0, initialized = false, rateLimits, email;
   const send = (child, message) => child.stdin.write(`${JSON.stringify(message)}\n`);
-  const result = await runCli({
+  return runCli({
     command, args, env: cliEnv(env, ['CODEX_HOME']), cwd, signal, timeoutMs, interactive: true,
     onStart: child => send(child, { id: 1, method: 'initialize', params: { clientInfo: { name: 'quota-collector', version: '1' } } }),
     onStdout: (text, child) => {
@@ -72,16 +77,29 @@ export async function collect({ signal, env = process.env, cwd, command = 'codex
         let message;
         try { message = JSON.parse(line); } catch { continue; }
         // Notifications have no id and server requests carry a method: skip both.
-        if (!message || message.method || message.id !== step) continue;
-        if (message.error) throw new CollectError(classifyFailure(String(message.error.message ?? '')));
-        if (step === 2) return message.result ?? null;
-        step = 2;
-        send(child, { method: 'initialized' });
-        send(child, { id: 2, method: 'account/rateLimits/read', params: null });
+        if (!message || message.method) continue;
+        if (!initialized && message.id === 1) {
+          if (message.error) throw new CollectError(classifyFailure(String(message.error.message ?? '')));
+          initialized = true;
+          send(child, { method: 'initialized' });
+          send(child, { id: 3, method: 'account/read', params: { refreshToken: false } });
+          send(child, { id: 2, method: 'account/rateLimits/read', params: null });
+        } else if (initialized && message.id === 2) {
+          if (message.error) throw new CollectError(classifyFailure(String(message.error.message ?? '')));
+          rateLimits = parseRateLimits(message.result);
+        } else if (initialized && message.id === 3) {
+          email = message.error ? null : parseAccount(message.result);
+        }
+        if (rateLimits && email !== undefined) return { ...rateLimits, ...(email ? { accountEmail: email } : {}) };
       }
       return undefined;
     },
-    onExit: ({ stderr }) => { throw new CollectError(classifyFailure(stderr)); },
+    onExit: ({ stderr }) => {
+      if (rateLimits) return { ...rateLimits, ...(email ? { accountEmail: email } : {}) };
+      throw new CollectError(classifyFailure(stderr));
+    },
+  }).catch(error => {
+    if (error.code === 'timeout' && rateLimits) return rateLimits;
+    throw error;
   });
-  return parseRateLimits(result);
 }

@@ -1,0 +1,4 @@
+[
+  {"provider": "antigravity", "label": "Synthetic personal", "home": "~/.agy-personal", "accountEmail": "second@example.com"},
+  {"provider": "antigravity", "label": "Synthetic work", "home": "~/.agy-work"}
+]

@@ -1,4 +1,15 @@
-# 当前检查点 · 采集器第三阶段
+# 当前检查点 · 采集器第四阶段
+
+任务入口为 `P4.md`，本地分支 `feat/collector-p4` 基线为 [第三阶段 PR #19](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/19) 的合并提交 `9fb8a22`。
+
+- 总览顶部「需要关注」独立显示分级、账号、窗口、可用读数和本地时间倒计时。保留第三阶段的共享告警规则和阈值。
+- Access 总览与「设置 → 账号管理」显示 CLI 提供的邮箱。Codex 支持邮箱，Claude Code 当前返回的状态 JSON 及 Antigravity 的无头额度输出使用标签。设备摘要和本机 `quota` 契约无邮箱。
+- 增量迁移 `0004_collector_accounts.sql` 提供名单，设置支持手动添加、停用、启用及软移除。已配对采集器轮询名单，离线使用同一看板的私有缓存，初始使用本机配置。
+- 合成 [桌面总览](images/p4/attention-1280x900-dark.png) · [手机总览](images/p4/attention-390x844-light.png) · [手机设置](images/p4/settings-390x844-dark.png)。浏览器验收覆盖三个尺寸和两种主题。
+- 本地验收通过 `npm ci`、类型检查、264 项 Vitest、Worker 构建 dry-run、44 项扩展测试、17 项源码清单测试及 Chrome 冒烟。
+- 集成者应用 0004 并发布 Worker，再更新采集器。要接管名单时先准备原配置的标签和 HOME，按 [设置与账号名单](collector.md#设置与账号名单) 登记。真实登录和额度核对由所有者在采集机执行。本阶段为本地提交与合成验收。
+
+# 此前检查点 · 采集器第三阶段
 
 2026-11-29。任务入口 `P3.md`，本地分支 `feat/collector-p3` 从第二阶段合并提交 `f13b467` 开始。[第二阶段 PR #18](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/18)
 

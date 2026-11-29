@@ -1,3 +1,5 @@
+import { accountEmail } from '../shared/collector-accounts';
+import { allowsCollectorCard } from './collector-accounts';
 import { officialUrl } from '../shared/catalog';
 import { STALE_RETENTION_MS } from '../shared/collector';
 import { type Provider, type Snapshot, type ErrorCode } from '../shared/contracts';
@@ -6,20 +8,22 @@ interface Row {
  provider_id: string | null; last_check_at: number | null; last_check_status: string | null; last_error_code: ErrorCode | null;
  source: Snapshot['source'] | null; items_json: string | null; facts_json: string | null; fetched_at: string | null; observed_at: string | null; stale_after: number | null;
 }
-export async function overview(db: D1Database): Promise<Provider[]> {
+export async function overview(db: D1Database, includeAccountEmail = false): Promise<Provider[]> {
  const result=await db.prepare(`SELECT p.*,s.source,s.items_json,s.facts_json,s.fetched_at,s.observed_at,s.stale_after
- FROM providers p LEFT JOIN snapshots s ON s.provider_id=p.id WHERE p.enabled=1 ORDER BY p.sort_order,p.created_at,p.id`).all<Row>();
+ FROM providers p LEFT JOIN snapshots s ON s.provider_id=p.id WHERE p.enabled=1 AND ${allowsCollectorCard('p.id')} ORDER BY p.sort_order,p.created_at,p.id`).all<Row>();
  const credentials=(await db.prepare('SELECT provider_id,slot,last_check_at,last_check_status,last_error_code FROM credentials').all<{provider_id:string;slot:string;last_check_at:number|null;last_check_status:string;last_error_code:ErrorCode|null}>()).results;
  const pages=(await db.prepare('SELECT provider_id,snapshot_json FROM extension_snapshots').all<{provider_id:string;snapshot_json:string}>()).results;
  return result.results.map(r=>{
  const slots=credentials.filter(c=>c.provider_id===r.id),c=slots.find(c=>c.last_error_code)||slots.find(c=>c.slot==='management')||slots[0];
- const config=JSON.parse(r.config_json);const apiSnapshot:Snapshot|null=r.items_json===null?null:{accountLabel:JSON.parse(r.facts_json??'{}').accountLabel??'默认账户',items:JSON.parse(r.items_json),facts:JSON.parse(r.facts_json??'{}'),source:r.source!,observedAt:r.observed_at!,fetchedAt:r.fetched_at!,staleAfter:r.stale_after!};
+ const config=JSON.parse(r.config_json);const {accountEmail: storedEmail,...facts}:Snapshot['facts']=JSON.parse(r.facts_json??'{}');
+ const email=includeAccountEmail&&config.collector&&r.source==='collector'?accountEmail(storedEmail):null;
+ const apiSnapshot:Snapshot|null=r.items_json===null?null:{accountLabel:facts.accountLabel??'默认账户',items:JSON.parse(r.items_json),facts,source:r.source!,observedAt:r.observed_at!,fetchedAt:r.fetched_at!,staleAfter:r.stale_after!};
  const page=pages.find(x=>x.provider_id===r.id);const pageSnapshot:Snapshot|null=page?JSON.parse(page.snapshot_json):null;
  const usePage=!!pageSnapshot&&(!apiSnapshot||apiSnapshot.items[0]?.amount==null);
  const snapshot=usePage?{...pageSnapshot!,facts:{...(apiSnapshot?.facts??{}),...pageSnapshot!.facts},items:[...pageSnapshot!.items,...(apiSnapshot?.items.filter(i=>!pageSnapshot!.items.some(pageItem=>pageItem.id===i.id))??[])]}:apiSnapshot;
  // A collector failure only matters while no newer snapshot has replaced it.
  const collector=config.collector?{...config.collector,error:config.collector.error&&(!snapshot||config.collector.attemptAt>=snapshot.observedAt)?config.collector.error:null}:undefined;
- return {...(collector?{collector}:{}),id:r.id,accountLabel:config.accountLabel??'默认账户',usageUrl:config.usageUrl??officialUrl(r.provider_type,config.region??'cn'),type:r.provider_type,label:r.label,source:snapshot?.source??r.source_mode,region:JSON.parse(r.config_json).region??'cn',nextAllowedFetch:r.next_allowed_fetch_ms,
+ return {...(email?{accountEmail:email}:{}),...(collector?{collector}:{}),id:r.id,accountLabel:config.accountLabel??'默认账户',usageUrl:config.usageUrl??officialUrl(r.provider_type,config.region??'cn'),type:r.provider_type,label:r.label,source:snapshot?.source??r.source_mode,region:JSON.parse(r.config_json).region??'cn',nextAllowedFetch:r.next_allowed_fetch_ms,
  credentialSlots:slots.map(c=>c.slot),credential:{configured:slots.length>0,lastCheckAt:c?.last_check_at??null,lastCheckStatus:c?.last_check_status??'unverified',lastErrorCode:c?.last_error_code??null},
  snapshot};
  });
@@ -30,6 +34,9 @@ export async function overview(db: D1Database): Promise<Provider[]> {
 const collectorSnapshotValues = `SELECT ?1,?2,(
  SELECT json_group_array(json(item)) FROM (
   SELECT CASE WHEN previous.value IS NOT NULL
+   AND NOT (json_extract(saved.facts_json,'$.accountEmail') IS NOT NULL
+     AND json_extract(?4,'$.accountEmail') IS NOT NULL
+     AND json_extract(saved.facts_json,'$.accountEmail')<>json_extract(?4,'$.accountEmail'))
    AND json_extract(previous.value,'$.amount') IS NOT NULL
    AND COALESCE(json_extract(previous.value,'$.state'),'stale')='stale'
    AND COALESCE(json_extract(previous.value,'$.observedAt'),saved.observed_at)>=?10
@@ -42,7 +49,7 @@ const collectorSnapshotValues = `SELECT ?1,?2,(
   LEFT JOIN json_each(saved.items_json) AS previous ON json_extract(previous.value,'$.id')=window_id.value
   ORDER BY window_id.key
  ) WHERE item IS NOT NULL
-),?4,?5,?6,?7,?8 WHERE EXISTS(SELECT 1 FROM providers WHERE id=?1)`;
+),?4,?5,?6,?7,?8 WHERE EXISTS(SELECT 1 FROM providers WHERE id=?1) AND ${allowsCollectorCard('?1')}`;
 
 export function snapshotStatement(db: D1Database,id: string,s: Snapshot,now: number,collectorWindowIds?: string[]) {
  const values = [id,s.source,JSON.stringify(s.items),JSON.stringify(s.facts),s.fetchedAt,s.observedAt,s.staleAfter,now];
