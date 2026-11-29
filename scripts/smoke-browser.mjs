@@ -171,7 +171,7 @@ try {
  const settingsPage=await browser.newPage();
  await settingsPage.setViewport({width:390,height:844,hasTouch:true});
  await settingsPage.setRequestInterception(true);
- const records=[],writes=[];
+ const records=[],removed=[],writes=[];
  settingsPage.on('pageerror',error=>errors.push(String(error)));
  settingsPage.on('request',request=>{
   const url=new URL(request.url());
@@ -189,12 +189,21 @@ try {
    if(records.some(record=>record.provider===body.provider&&record.label===body.label)){
     reply(409,{error:'collector_account_conflict'});return;
    }
+   const previous=removed.findIndex(record=>record.provider===body.provider&&record.label===body.label);
+   if(previous>=0){
+    const [record]=removed.splice(previous,1);
+    records.push({...record,home:body.home??record.home,enabled:true});
+    reply(200,{id:record.id,home:body.home??record.home,restored:true});return;
+   }
+   if(body.provider==='antigravity'&&!body.home&&records.some(record=>record.provider==='antigravity'&&!record.home)){
+    reply(409,{error:'collector_primary_home_conflict'});return;
+   }
    const id=`synthetic-${writes.length}`;
-   records.push({id,provider:body.provider,label:body.label,home:body.home,enabled:true,accountEmail:null,lastObservedAt:null,loginState:'never'});
-   reply(201,{id});return;
+   records.push({id,provider:body.provider,label:body.label,home:body.home??null,enabled:true,accountEmail:null,lastObservedAt:null,loginState:'never'});
+   reply(201,{id,home:body.home??null,restored:false});return;
   }
   const index=records.findIndex(record=>record.id===body.id);
-  if(body.action==='remove')records.splice(index,1);
+  if(body.action==='remove')removed.push(...records.splice(index,1));
   else records[index].enabled=body.action==='enable';
   reply(200,{ok:true});
  });
@@ -233,6 +242,30 @@ try {
  await accountAction('移除','remove');
  await settingsPage.waitForSelector('.account-row',{hidden:true});
  checks.push('Settings validates HOME, shows safely quoted manual sign-in steps, and confirms disable, re-enable and removal');
+ // Re-adding the removed label with an empty HOME restores it with its previous HOME.
+ const addAccount=async(label,homeValue='')=>{
+  await settingsPage.click('.settings-heading .primary');
+  await settingsPage.waitForSelector('dialog[open]');
+  await settingsPage.type('dialog label:nth-of-type(2) input',label);
+  if(homeValue)await settingsPage.type('dialog label:nth-of-type(3) input',homeValue);
+  await settingsPage.click('dialog [type=submit]');
+ };
+ await addAccount('Synthetic Work');
+ await settingsPage.waitForSelector('[aria-label="停用 Synthetic Work"]');
+ assert.match(await settingsPage.$eval('[role=status]',el=>el.textContent),/已恢复/);
+ assert.ok((await settingsPage.$eval('.account-instructions pre',el=>el.textContent)).includes(String.raw`"$HOME"/'agy work'\''s profile'`));
+ assert.deepEqual(writes.at(-1),{action:'add',provider:'antigravity',label:'Synthetic Work'});
+ // One Antigravity account may use the primary HOME; a second one gets a clear error.
+ await addAccount('Google 账号演示');
+ await settingsPage.waitForFunction(()=>document.querySelector('.account-instructions')?.textContent?.includes('主 HOME'));
+ assert.equal(await settingsPage.$('.account-instructions pre'),null);
+ await addAccount('Google 账号演示 2');
+ await settingsPage.waitForSelector('dialog [role=alert]');
+ assert.match(await settingsPage.$eval('dialog [role=alert]',el=>el.textContent),/已有一个 Antigravity 账号使用采集器主 HOME/);
+ assert.match(await settingsPage.$eval('#home-hint',el=>el.textContent),/须填写独立 HOME/);
+ await settingsPage.keyboard.press('Escape');
+ await settingsPage.waitForSelector('dialog[open]',{hidden:true});
+ checks.push('Settings restores a removed label with its previous HOME, allows one primary-HOME Antigravity account and explains the conflict for a second');
  await settingsPage.close();
  assert.deepEqual(errors,[]);checks.push('no page errors or external page requests');
  await save('browser-smoke.json',JSON.stringify({checks,errors},null,2)+'\n');console.log(checks.join('\n'));
