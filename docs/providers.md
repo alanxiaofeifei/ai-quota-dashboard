@@ -38,3 +38,13 @@
 GLM 财务页读取「当前余额」CNY；Coding Plan 百分比只在明确剩余 / 已用语义时读取。OpenRouter 页面读取 Total Credits Available USD，与 `/credits` API 账户余额语义相同，API 有值时优先 API；普通 Key 预算始终次级。页面快照与 API 快照分开保存（迁移 0003），失败不覆盖最后成功值。所有 API 类卡片也可选择仅通过扩展读官方页，无需提交推理 Key。
 
 Google 官方 [AI Studio 入门](https://aistudio.google.com/docs/get-started) 与 [计费说明](https://aistudio.google.com/docs/billing) 已重新核对。用量入口为 AI Studio；现行说明涉及预付费及部分账户后付费，不能再把“所有付费 API 账户均后付费”作为假设。该预设只读取明确展示的请求 / token 用量，不根据付款模式推断余额，不把 Gemini / Google AI Pro 订阅与 API 项目用量混同。每张卡片保存用户输入账户标签，Google 地址保留 `authuser=N` 或 `/u/N/`；序号不证明真实账户身份，需用户核对。
+
+## 无头采集器来源（2026-11-29）
+
+只使用各家 CLI 自带的命令，不读取其登录文件或令牌，不发起推理。全部归一化为 **剩余百分比**，详见 [采集器说明](collector.md)。
+
+| 平台 | 来源 | 字段与说明 |
+| --- | --- | --- |
+| Codex | `codex app-server` JSON-RPC `account/rateLimits/read` | `rateLimits.primary/secondary`：`usedPercent`（已用，换算为剩余）、`windowDurationMins`（300 → 5 小时，10080 → 周；其他时长忽略）、`resetsAt`（epoch 秒）；`planType`；`rateLimitResetCredits`（只投影 title / status / grantedAt / expiresAt）。归入 `chatgpt` 类型的专用卡片，与 ChatGPT 网页读数分开。 |
+| Antigravity | `agy --print "/usage"`（[用量命令说明](https://antigravity.google/docs/cli/commands/usage/)） | 制表符分隔的行：Gemini 与 Claude+GPT 两个额度池各有周 / 5 小时窗口；数值为剩余百分比，`disabled` 保持停用。非交互输出格式没有官方文档承诺，CLI 升级后需复核。 |
+| Claude Code | 第二阶段 | 服务端已接收 `claude` 的 `five_hour` / `weekly`，采集插件尚未实现。 |

@@ -1,4 +1,27 @@
-# 当前检查点 · v1.2 已合并、部署并发布，待 Alan 真实登录验收
+# 当前检查点 · 采集器第一阶段（Codex + Antigravity）已在本地分支实现，待集成
+
+2026-11-29。分支 `feat/collector-p1`，**仅本地提交；未推送、未合并、未部署、未在线上验证**。
+
+## 本阶段完成
+
+- `collector/`：`--once` / `--loop` / `--print` / `--no-push` / `--pair` / `--is-running`，插件接口、版本化本机缓存、0600 令牌文件、退避与 429 处理、单实例锁、`run-loop.sh` / `ensure-running.sh`。见 [采集器说明](collector.md)。
+- Worker：`POST /api/ext/collect`；新目录类型 `antigravity`；Codex / Claude 归入现有类型的专用卡片；`GET /api/ext/summary` 增加 plan / windows / resetCredits。**没有新迁移**，`wrangler.jsonc` 未改。
+- 界面：采集器卡片多窗口、套餐、重置券行、72 小时「重置券即将过期」徽标与顶部「需要关注」；demo 增加两张合成卡片。
+- `collector/` 加入 source-manifest `functionalRoots` 与个人镜像同步。
+
+## 验证
+
+`npm ci`、`npm run typecheck`、`npm test`（含 `tests/collector/`）、`npm run build`、`npm run test:extension`、`npm run test:manifest`、`git diff --check` 通过；`scripts/smoke-browser.mjs` 对本地 demo 通过。本机以不推送配置运行过一次真实 `codex` / `agy` 读取（只核对结构，数值未入库）。未验证：对真实看板的推送、第二个 Antigravity 账户、cron 保活长时间运行。
+
+## 下一步
+
+1. 集成者：审阅分支 → 推送 / PR / CI → 部署 Worker（无需迁移）→ 在采集机 `--once` 验证卡片 → 配置 cron 运行 `ensure-running.sh`。
+2. 第二阶段：`providers/claude.mjs`、第二个 Antigravity 账户实测；第三阶段：读取 `latest.json` 的 `quota` CLI。
+3. 下方 v1.2 的真实登录验收仍然待办。
+
+---
+
+# 此前检查点 · v1.2 已合并、部署并发布，待 Alan 真实登录验收
 
 2026-11-21（Asia/Bangkok）。入口：[总单 #13](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/13)。#5–#11 由 [PR #14](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/14) 关闭（合并提交 `b58a28d`，CI 通过；模型选择见 PR 评论）。[#12](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/12) 只有 [托盘设计](tray-plan.md)，未实现。
 

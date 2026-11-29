@@ -1,0 +1,175 @@
+# 无头采集器（collector）
+
+在一台常开的 Linux 机器上，从各家 **CLI 自带的官方命令** 读取订阅额度，缓存到本机，并用看板的设备令牌推送到 `POST /api/ext/collect`。手机和电脑上的看板（仍由 Cloudflare Access 保护）即可看到最新数值；Agent 可读本机缓存或 `GET /api/ext/summary`。
+
+零依赖，只需 Node 24+。单实例锁依赖 Linux。不使用 systemd。
+
+## 支持的来源
+
+| provider | 命令 | 窗口 | 默认 / 允许间隔 |
+| --- | --- | --- | --- |
+| `codex` | `codex app-server`（stdio JSON-RPC：`initialize` → `initialized` → `account/rateLimits/read`），读完即结束子进程，超时 20 秒 | `five_hour`（300 分钟）、`weekly`（10080 分钟），账户只返回哪个就显示哪个；另有套餐和重置券 | 10 / 5–15 分钟 |
+| `antigravity` | `agy --print "/usage"`，超时 45 秒 | `gemini_weekly`、`gemini_five_hour`、`claude_gpt_weekly`、`claude_gpt_five_hour` | 10 / 5–15 分钟 |
+| `claude` | 第二阶段实现；配置里可以先写 `intervals.claude` / `accounts.claude`，当前忽略。服务端已能接收 | `five_hour`、`weekly` | — |
+
+采集器只运行这些命令，**不读取** 任何 CLI 的登录文件、Cookie 或令牌，也不调用其他接口。两条命令都不发起模型推理。请先分别完成 `codex` 和 `agy` 的登录。
+
+## 安装与配对
+
+1. 取得本仓库代码（只需 `collector/` 目录，无需 `npm ci`）。
+2. 在看板点「连接浏览器扩展」→ 创建一个 **专用于采集器的** 配对码（不要与浏览器扩展共用，否则会影响「扩展离线」判断，也无法单独撤销）。
+3. 在采集机上不回显地粘贴配对码：
+
+   ```sh
+   read -rs CODE && printf '%s' "$CODE" | node collector/collect.mjs --pair; unset CODE
+   ```
+
+   令牌写入权限 0600 的文件，看板地址写入配置。命令不打印令牌。配对码相当于设备密码，不要放进命令参数、Shell 历史、日志或聊天。
+
+4. 先在本机检查读数（不推送），再推送一次：
+
+   ```sh
+   node collector/collect.mjs --print
+   node collector/collect.mjs --once
+   ```
+
+部署顺序：先部署包含 `/api/ext/collect` 的 Worker，再启动采集器。沿用现有的 `/api/ext/*` Access Bypass 与设备鉴权，**没有新迁移、新绑定或新密钥**。
+
+## 配置
+
+默认 `~/.config/quota-collector/config.json`（可用环境变量 `QUOTA_COLLECTOR_CONFIG` 改路径），位于仓库之外：
+
+```json
+{
+  "dashboardUrl": "https://quota.example.com",
+  "tokenFile": "device-token",
+  "accounts": {
+    "codex": [{ "label": "默认账户" }],
+    "antigravity": [
+      { "label": "个人" },
+      { "label": "工作", "home": "~/agy-work" }
+    ]
+  },
+  "intervals": { "codex": 10, "antigravity": 10 }
+}
+```
+
+- `dashboardUrl` 与 `tokenFile` 必须同时出现或同时省略（省略时只写本机缓存）。仅接受 HTTPS（本机调试允许 `http://localhost`）。
+- `tokenFile` 相对路径以配置文件所在目录为基准。文件只要对组或其他用户可读写（`mode & 077`）就拒绝使用。
+- `intervals` 单位为分钟。超出允许范围、出现未知键（包括把 `token` 直接写进配置）都会报错退出。
+- 某个 provider 不写账户即停用。`label` 是看板上的账户标签，请不要填邮箱等个人信息。
+- **改动 `label` 会在看板上建立一张新卡片**（卡片按 provider + 标签识别）。在看板上改「账户标签」只改显示名，不影响采集器匹配。
+- 完全没有配置文件时：读取默认登录、账户标签「默认账户」、不推送。
+- 配置只在启动时读取，修改后重启 loop。
+
+### 多个 Antigravity 账户
+
+给每个额外账户指定独立的 `home` 目录，采集器以 `HOME=<目录>` 启动 `agy`（同时去掉 `XDG_*` 覆盖）。每个目录需要 **单独登录一次**：
+
+```sh
+mkdir -p ~/agy-work && HOME=~/agy-work agy   # 在其中完成该账户的登录
+```
+
+注意：第二账户尚未用真实登录验证（第二阶段进行）。若 `agy` 把凭据保存在系统钥匙串而不是 HOME 下，单独的 HOME 可能无法隔离账户；启用后请用 `--print` 核对两组数值确实来自不同账户。Codex 目前仅支持一个账户。
+
+## 运行
+
+| 命令 | 作用 |
+| --- | --- |
+| `--once` | 采集一次、写缓存、推送。任一读取或推送失败时退出码 1 |
+| `--loop` | 常驻，按各 provider 间隔读取；单实例 |
+| `--print` | 采集并向标准输出打印归一化 JSON，不推送 |
+| `--no-push` | 搭配 `--once` / `--loop`，只更新本机缓存 |
+| `--pair` | 从标准输入读配对码 |
+| `--is-running` | loop 在运行则退出码 0，否则 1 |
+
+后台运行（`setsid nohup`，日志写到状态目录的 `collector.log`，超过 5 MiB 在下次启动时轮转一份）：
+
+```sh
+collector/run-loop.sh          # 启动
+collector/ensure-running.sh    # 幂等：没有运行才启动
+kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
+```
+
+用 cron 类调度保活（脚本会把 `~/.local/bin`、`/usr/local/bin` 补进 PATH；`node`、`codex`、`agy` 装在别处时请在 crontab 里设置 PATH）：
+
+```cron
+@reboot     /path/to/repo/collector/ensure-running.sh
+*/5 * * * * /path/to/repo/collector/ensure-running.sh
+```
+
+使用非默认配置路径时，在 crontab 里一并设置绝对路径的 `QUOTA_COLLECTOR_CONFIG`。
+
+单实例锁是 Linux 抽象命名空间套接字（按状态目录区分），进程退出或被杀后由内核释放，不会留下陈旧锁；`collector.pid` 仅用于方便停止。收到 SIGTERM / SIGINT 会结束正在运行的子进程组后退出。日志只含时间、事件、provider、账户标签和固定错误码，不含令牌和上游原文。
+
+## 归一化数据格式
+
+百分比在采集器、缓存、服务端和界面中 **只有一种含义：剩余百分比**（Codex 的 `usedPercent` 在解析时换算为 `100 - used`，超用记 0）。
+
+```jsonc
+{
+  "provider": "codex",            // codex | antigravity | claude
+  "account": "默认账户",
+  "observedAt": "2030-01-01T00:00:00.000Z",
+  "plan": "pro",                  // 可省略
+  "windows": [
+    { "id": "weekly", "label": "周额度", "remainingPercent": 41,
+      "resetsAt": "2030-01-06T00:00:00.000Z", "state": "ok" }   // ok | disabled | unknown
+  ],
+  "resetCredits": {               // 可省略
+    "availableCount": 1,
+    "credits": [ { "title": "…", "status": "available", "grantedAt": "…", "expiresAt": "…" } ]
+  }
+}
+```
+
+读取失败时只发送 `{provider, account, observedAt, windows: [], error}`，`error` 是固定代码：`not_installed`、`timeout`、`login_required`、`invalid_response`、`upstream_error`、`rate_limited`、`internal_error`。
+
+真值规则：
+
+- `state` 为 `ok` 时才有数值；`disabled` 和 `unknown` 的 `remainingPercent` 一定是 `null`，不会变成 0 或 100。
+- Antigravity 缺少某一行或数值无法识别时，该窗口记为 `unknown`（本次观测中显示「本次未读到」，不沿用旧数值冒充新读数）；没有任何可识别窗口时整次记为失败，保留上次成功值。
+- 重置券只保留标题、状态、发放与过期时间；券 id、描述、账户 id 在解析时丢弃。最多 20 条，可用且最先过期的优先保留。`expiresAt: null` 表示接口未给出过期时间。
+- Codex 的付费 `credits` 余额不在本格式内，也不会与百分比换算。
+
+## 本机缓存
+
+`~/.local/state/quota-collector/latest.json`（目录 0700、文件 0600、原子替换；可用 `QUOTA_COLLECTOR_STATE_DIR` 改目录）。供后续 `quota` CLI 读取，格式带版本号：
+
+```jsonc
+{ "version": 1, "updatedAt": "…", "accounts": [ {
+  "provider": "codex", "account": "默认账户",
+  "observation": { /* 最后一次成功读数，没有成功过则为 null */ },
+  "observedAt": "…", "fetchedAt": "…", "lastAttemptAt": "…",
+  "lastError": { "code": "timeout", "at": "…" },   // 成功后清为 null
+  "pushed": { "origin": "…", "observedAt": "…", "errorAt": "…" }
+} ] }
+```
+
+读取缓存的程序必须结合 `observedAt`、`lastError` 和各窗口 `resetsAt` 判断新鲜度：过期或已过重置时间的数值需要重新确认。
+
+## 推送与离线
+
+- `Authorization: Bearer <设备令牌>`，JSON 不超过 32 KiB，不跟随重定向（返回重定向通常说明 Access Bypass 未配置，日志记 `redirected`）。
+- 网络错误或 5xx：退避 1 秒、5 秒各重试一次，仍失败则保留缓存、下一周期再发。离线期间只补发最后一次成功读数（带 **原始观测时间**）和更新的失败状态。
+- 429：遵守 `Retry-After`；不超过 60 秒就地等待，否则推迟后续推送。
+- 409（早于看板已有记录）、其他 4xx：记录代码，不反复重发。401 / 403：检查令牌是否被撤销。
+
+## 看板行为
+
+- 每个 provider + 账户自动建立一张专用卡片（Codex 归入 `chatgpt` 类型，Antigravity 为 `antigravity` 类型，Claude 归入 `claude`），来源标记「采集器」。**不会接管** 已有的手动或扩展卡片，浏览器扩展也不会自动给采集器卡片添加来源。最多 16 张。
+- 过期阈值固定：Codex / Antigravity 30 分钟，Claude 2 小时。
+- 采集失败时保留上次成功数值并显示原因。早于现有记录的观测返回 409；若手动给采集器卡片添加了扩展来源，较旧的页面读数同样不会覆盖较新的采集值（较新的会覆盖，直到下一次采集）。
+- 任一可用重置券在 72 小时内过期（含）时，卡片显示「重置券即将过期」并进入顶部「需要关注」；已过期的券不计入张数。
+
+## 故障排除
+
+| 日志代码 | 处理 |
+| --- | --- |
+| `not_installed` | PATH 里找不到 `codex` / `agy`（常见于 cron） |
+| `login_required` | 在采集机上重新登录对应 CLI；多账户时检查 `home` 目录 |
+| `timeout` / `upstream_error` / `invalid_response` | 手动运行对应命令核对；CLI 升级可能改变输出格式 |
+| `token_file_permissions` | `chmod 600` 令牌文件 |
+| `unauthorized` | 令牌被撤销或写错，重新 `--pair` |
+| `redirected` | 为 `<域名>/api/ext/*` 配置 Access Bypass |
+| `collector_card_limit` | 卡片超过 16 张，通常是标签被频繁改动 |

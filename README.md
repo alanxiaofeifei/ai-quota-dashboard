@@ -1,6 +1,6 @@
 # Quota AI · AI 额度看板
 
-一个自己部署、单所有者使用的 AI 额度总览：API 余额自动读取，个人订阅通过 AI Quota Sync 浏览器扩展自动同步，也支持手动记录。Cloudflare Worker 同时提供 React 网页和 API，D1 保存最后成功快照及加密密钥。默认深色、中文，可切换亮色与 English。
+一个自己部署、单所有者使用的 AI 额度总览：API 余额自动读取；Codex 与 Antigravity 订阅额度可由 [无头采集器](docs/collector.md) 从 CLI 自带命令读取并推送；其他个人订阅通过 AI Quota Sync 浏览器扩展自动同步，也支持手动记录。Cloudflare Worker 同时提供 React 网页和 API，D1 保存最后成功快照及加密密钥。默认深色、中文，可切换亮色与 English。
 
 缺失值显示 `—`。百分比、订阅 credits、美元与人民币分别展示；预计重置时间过去只提示“重新读取确认”，不会把余量改成 100%。默认过期阈值：API 1 小时、自动扩展为来源读取间隔的两倍、手动 24 小时。无 Worker Cron；扩展在浏览器运行时使用 Chrome alarms。
 
@@ -14,7 +14,7 @@ npm run build
 npx wrangler dev --local --var AUTH_MODE:demo
 ```
 
-打开命令输出的本机地址。演示包含 11 张合成卡片及正常、低额度、重置待确认、过期、接口异常保留记录、未配置等状态；所有写操作拒绝保存，绝不调用供应商接口。不要把 demo 当成真实账户额度。
+打开命令输出的本机地址。演示包含 13 张合成卡片（含两张采集器卡片）及正常、低额度、重置待确认、过期、接口异常保留记录、未配置等状态；所有写操作拒绝保存，绝不调用供应商接口。不要把 demo 当成真实账户额度。
 
 `npm run dev` 默认关闭身份入口，须通过本地变量显式设置 `AUTH_MODE`；建议按上述命令启动演示。`/healthz` 仅用于存活检查；未配置 AUTH_MODE 的其他入口返回 503。
 
@@ -90,13 +90,25 @@ npx wrangler dev --local --var AUTH_MODE:demo
 
 OpenRouter 的账户 API 余额只来自 Management Key 的 `/credits`；普通 Key 预算单独显示。未取得账户余额时明确提示「账户余额需要 Management Key」，提供创建链接；也能授权读取 [官方 Credits 页](https://openrouter.ai/settings/credits) 的 Total Credits Available。可用 API 余额优先，页面余额为后备，标明来源。Gemini 主入口为 [AI Studio 用量](https://aistudio.google.com/usage)，展示 requests / tokens 用量，不把它们当成余额。
 
+## 无头采集器（Codex / Antigravity）
+
+在一台已登录 `codex` 和 `agy` 的 Linux 机器上运行（零依赖，Node 24+）：
+
+```sh
+read -rs CODE && printf '%s' "$CODE" | node collector/collect.mjs --pair; unset CODE   # 看板创建的专用配对码
+node collector/collect.mjs --print      # 本机核对读数，不推送
+collector/ensure-running.sh             # 后台常驻（可放进 @reboot / 每 5 分钟的 cron）
+```
+
+看板自动建立「采集器」卡片：各窗口剩余百分比、重置倒计时、套餐、重置券张数与最近过期时间，72 小时内过期会进入「需要关注」。`GET /api/ext/summary` 同时返回这些字段供 Agent 读取。配置、缓存格式、多账户与排错见 [采集器说明](docs/collector.md)。
+
 ## 平台覆盖
 
 | 自动官方 API | 手动 / 扩展摘要 |
 | --- | --- |
 | DeepSeek；OpenRouter 账户余额（Management Key）及此 Key 消费上限（普通 Key）；Moonshot cn/ai | SiliconFlow cn/com（官方旧接口已停用，手动）；ChatGPT/Codex、Claude、Gemini/Google AI Pro、Grok、GLM/Coding Plan、Doubao/Volcengine、Qwen/Bailian、自定义 |
 
-个人订阅没有本项目可采用的公开余额 API，因此主动记录；云平台 AK/SK 签名和组织管理员接口推迟到 Phase 2。GLM 不调用未公开 monitor 端点。SiliconFlow 官方公告已于 2026-08-14 停用 `/user/info`，因此遵照最新官方文档改为手动，不发送 API 密钥。完整接口、字段和来源见 [平台矩阵](docs/providers.md)。密码登录、组织账单与 Worker Cron 不属于当前版本；浏览器扩展的自动读取已实现。
+个人订阅没有本项目可采用的公开余额 API，因此主动记录；云平台 AK/SK 签名和组织管理员接口推迟到 Phase 2。GLM 不调用未公开 monitor 端点。SiliconFlow 官方公告已于 2026-08-14 停用 `/user/info`，因此遵照最新官方文档改为手动，不发送 API 密钥。完整接口、字段和来源见 [平台矩阵](docs/providers.md)。密码登录、组织账单与 Worker Cron 不属于当前版本；浏览器扩展的自动读取和 Codex / Antigravity 采集器已实现（Claude 采集待第二阶段）。
 
 ## 验证与目录
 
@@ -113,7 +125,7 @@ node scripts/source-manifest.mjs --worktree --verify /tmp/quota-source.json
 git diff --check
 ```
 
-`worker/` 鉴权入口，`server/` API / 加密 / D1 / 适配器，`shared/` 真值契约 / 预设 / 双语，`web/` React，`migrations/` SQL，`tests/unit/` 模拟网络与真实 SQLite 测试。旧 Rust 源码及旧版前端位于 `legacy/rust-prototype/`，不参与 CI。
+`collector/` 无头采集器，`worker/` 鉴权入口，`server/` API / 加密 / D1 / 适配器，`shared/` 真值契约 / 预设 / 双语，`web/` React，`migrations/` SQL，`tests/unit/` 模拟网络与真实 SQLite 测试。旧 Rust 源码及旧版前端位于 `legacy/rust-prototype/`，不参与 CI。
 
 个人镜像同步：`node scripts/sync-personal.mjs /path/to/personal-checkout`。仅同步受管源码与项目文档，保留个人 README、`wrangler.personal.jsonc`、`docs/PERSONAL.md`、环境文件，重建并验证 `core-backup.json`。会删除目标中已不在来源的受管文件；请在独立、已备份的个人 checkout 使用。本次没有向个人仓运行同步。
 
@@ -122,6 +134,8 @@ git diff --check
 架构与后续入口：[PROJECT](docs/PROJECT.md)、[STATUS](docs/STATUS.md)、[安全说明](docs/security.md)。保留原 LICENSE。
 
 ## English
+
+A zero-dependency headless collector (`collector/`, Node 24, Linux) reads Codex (`codex app-server` rate limits and reset credits) and Antigravity (`agy --print "/usage"`) quota, keeps a private local cache and pushes it to `POST /api/ext/collect` with a device token. See [collector notes](docs/collector.md) (Chinese).
 
 A self-hosted, single-owner Cloudflare Workers + D1 quota dashboard. Run the local synthetic demo with `npm ci`, `npm run build`, then `npx wrangler dev --local --var AUTH_MODE:demo`. No secrets or provider calls are used in demo mode.
 

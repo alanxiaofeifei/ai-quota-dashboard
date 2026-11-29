@@ -1,6 +1,6 @@
 # AI Quota Dashboard 项目规则
 
-- 本项目是 Cloudflare Workers + React/Vite + D1 的单所有者额度看板；当前范围为 v1.2 扩展验收修复。
+- 本项目是 Cloudflare Workers + React/Vite + D1 的单所有者额度看板；当前范围为 v1.2 扩展验收修复与无头采集器（分阶段，见 docs/STATUS.md）。
 - 任务入口：GitHub issues / PRs；遵循 `docs/STATUS.md` 的当前检查点与会话明确约束。
 - `legacy/rust-prototype/` 仅归档，禁止纳入当前 CI / Worker 构建。扩展继续独立运行 Node 测试。
 - 使用官方公开余额 API；固定 HTTPS 地址，不跟随重定向，不读取 Cookie、Session 或内部监控接口。
@@ -87,3 +87,11 @@
   鉴权、金额处理、迁移和并发改动提供针对性验证。
 - 完成时报告结果、实际验证及版本、GitHub 入口、同步 / 部署状态、
   剩余事项与下一步。不得虚构测试、远程同步、模型切换或压缩结果。
+
+## 采集器规则（`collector/`）
+
+- 零运行时依赖、Node 24 ESM；只执行已确认的 CLI 命令（`codex app-server`、`agy --print "/usage"`；Claude 为第二阶段），不读取任何 CLI 的凭据文件、Cookie 或未公开接口。
+- 百分比一律为剩余值；`disabled` / `unknown` / 失败不带数值；失败不覆盖最后成功读数；推送使用原始观测时间。
+- 设备令牌只从 0600 的 `tokenFile` 读取，不进仓库、日志、缓存、命令参数；上游错误只归类为固定代码。
+- 修改数据格式时同步 `shared/collector.ts`、`collector/lib/schema.mjs`、`docs/collector.md` 和契约测试；缓存格式变化需升级 `version`。
+- 测试使用 `fixtures/collector/` 合成数据、假 CLI 与模拟网络（`npm test` 覆盖 `tests/collector/`）。本机核对真实读数用 `--print`，或用不含 `dashboardUrl` 的临时配置；未经授权不向线上实例推送。
