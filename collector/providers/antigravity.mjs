@@ -1,6 +1,6 @@
 // Antigravity: `agy --print "/usage"` prints tab-separated REMAINING percentages. No model call.
 import { stat } from 'node:fs/promises';
-import { runCli } from '../lib/exec.mjs';
+import { cliEnv, runCli } from '../lib/exec.mjs';
 import { CollectError, classifyFailure, percent, window } from '../lib/schema.mjs';
 
 export const defaultIntervalMinutes = 10, minIntervalMinutes = 5, maxIntervalMinutes = 15, minimumSpacingMinutes = 0;
@@ -11,8 +11,10 @@ const spans = { 'weekly limit remaining': ['weekly', '周额度'], 'five hour li
 
 function date(value) {
   if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return null;
-  const time = Date.parse(value);
-  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+  const time = Date.parse(value), day = Date.parse(`${value.slice(0, 10)}T00:00:00Z`);
+  // Date.parse rolls 02-30 over into March; a date that does not exist is not a reset time.
+  if (!Number.isFinite(time) || !Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== value.slice(0, 10)) return null;
+  return new Date(time).toISOString();
 }
 
 /** Pure parser. Missing or unrecognised values are 'unknown'; 'disabled' stays disabled. */
@@ -39,12 +41,12 @@ export function parseUsage(text) {
 }
 
 export async function collect({ account = {}, signal, env = process.env, cwd, command = 'agy', args = ['--print', '/usage'], timeoutMs = 45000 } = {}) {
-  let childEnv = env;
+  const childEnv = cliEnv(env);
   if (account.home) {
     // A separate HOME is a separate `agy` login; XDG overrides would defeat that.
     const info = await stat(account.home).catch(() => null);
     if (!info?.isDirectory()) throw new CollectError('login_required');
-    childEnv = { ...env, HOME: account.home };
+    childEnv.HOME = account.home;
     for (const key of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']) delete childEnv[key];
   }
   return runCli({

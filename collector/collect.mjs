@@ -40,6 +40,7 @@ export async function main(args, env = process.env, overrides = {}) {
   if (mode === '--pair') {
     const saved = await pair(await readStdin(), plugins, env);
     console.log(`Paired with ${saved.origin}\nconfig: ${saved.configFile}\ntoken file (0600): ${saved.tokenFile}`);
+    if (saved.previousTokenFile) console.log(`Restart the loop, then delete the old token file: ${saved.previousTokenFile}`);
     return 0;
   }
   const config = await loadConfig(plugins, env);
@@ -61,7 +62,7 @@ export async function main(args, env = process.env, overrides = {}) {
           continue;
         }
         const observation = await observe(target, { ...options, cwd: dir });
-        if (spacing) observation.error ? recordFailure(dir, target.provider, target.account.label, observation.error) : recordSuccess(dir, observation);
+        if (spacing) observation.error ? recordFailure(dir, target.provider, target.account.label, observation.error, Date.now(), observation.observedAt) : recordSuccess(dir, observation);
         output.push(observation);
       }
       console.log(JSON.stringify(output, null, 2));

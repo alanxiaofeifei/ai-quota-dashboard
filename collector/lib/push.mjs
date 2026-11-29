@@ -5,11 +5,14 @@ import { wireBody } from './schema.mjs';
 export const maxBodyBytes = 32768;
 const backoff = [1000, 5000];
 const longestInlineWait = 60000;
+// The Worker's own error codes. Any other reply text stays out of the log.
+const workerCodes = new Set(['older_observation', 'unauthorized', 'forbidden', 'origin_rejected', 'rate_limited', 'json_required', 'body_too_large', 'invalid_json', 'invalid_input', 'invalid_date', 'invalid_provider', 'collector_card_limit', 'not_found', 'internal_error', 'auth_not_configured']);
 
 export function retryAfterMs(header, now = Date.now()) {
   if (!header) return 60000;
   const ms = /^\d+$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - now;
-  return Number.isFinite(ms) ? Math.min(Math.max(ms, 1000), 3600000) : 60000;
+  // The server's deadline is kept however long it is; it is never shortened.
+  return Number.isFinite(ms) ? Math.max(ms, 1000) : 60000;
 }
 
 /**
@@ -35,7 +38,7 @@ export async function pushObservation({ origin, token, observation, fetch = glob
     }
     if (response) {
       const reply = await response.json().catch(() => null);
-      const code = typeof reply?.error === 'string' && /^[a-z_]{1,40}$/.test(reply.error) ? reply.error : `http_${response.status}`;
+      const code = workerCodes.has(reply?.error) ? reply.error : `http_${response.status}`;
       if (response.status === 200 && reply?.accepted === true) return { status: 'accepted' };
       if (response.status === 409) return { status: 'older', code };
       if (response.status === 401 || response.status === 403) return { status: 'unauthorized', code };

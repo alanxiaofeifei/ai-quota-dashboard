@@ -1,4 +1,5 @@
 // Config lives outside the repository. The device token is only ever read from tokenFile.
+import { constants } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -81,11 +82,15 @@ export async function loadConfig(providers, env = process.env) {
 
 export async function readToken(file) {
   let handle;
-  try { handle = await open(file, 'r'); } catch { fail('token_file_unreadable'); }
+  // Non-blocking, so a FIFO cannot hang the cycle; no-follow, so a symlink is refused.
+  try { handle = await open(file, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW); } catch (error) {
+    fail(error.code === 'ELOOP' ? 'token_file_invalid' : 'token_file_unreadable');
+  }
   try {
     // Checked on the open descriptor, so the file cannot be swapped between check and read.
     const info = await handle.stat();
     if (!info.isFile() || info.size > 256) fail('token_file_invalid');
+    if (process.getuid && info.uid !== process.getuid()) fail('token_file_permissions');
     if (process.platform !== 'win32' && info.mode & 0o077) fail('token_file_permissions');
     const token = (await handle.readFile('utf8')).trim();
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) fail('token_file_invalid');

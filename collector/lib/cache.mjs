@@ -1,35 +1,15 @@
 // latest.json: last good observation per provider+account. Failures never overwrite values.
-import { chmodSync, closeSync, fchmodSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+// Every read-modify-write holds a cross-process lock, and entries only move forward in time.
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { home } from './config.mjs';
+import { ensureStateDir, writePrivate } from './files.mjs';
+import { withLock } from './lock.mjs';
+import { mergeWindows } from './schema.mjs';
 
+export { ensureStateDir, writePrivate };
 export const cacheVersion = 1;
 export const stateDir = (env = process.env) => env.QUOTA_COLLECTOR_STATE_DIR || path.join(home(env), '.local', 'state', 'quota-collector');
-
-export function ensureStateDir(dir) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
-  return dir;
-}
-
-/** Atomic replace with mode 0600: readers see the old file or the new one, never a partial one. */
-export function writePrivate(file, content) {
-  const temporary = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  const fd = openSync(temporary, 'wx', 0o600);
-  try {
-    try {
-      fchmodSync(fd, 0o600);
-      writeFileSync(fd, content);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    renameSync(temporary, file);
-  } catch (error) {
-    try { unlinkSync(temporary); } catch { /* never created or already renamed */ }
-    throw error;
-  }
-}
 
 export function readCache(dir) {
   try {
@@ -41,33 +21,49 @@ export function readCache(dir) {
 
 export const findEntry = (cache, provider, account) => cache.accounts.find(e => e.provider === provider && e.account === account);
 
-// Synchronous read-modify-write: nothing can interleave inside this process.
+/**
+ * True when the stored ISO time is later than the incoming one, so the incoming write is outdated.
+ * A stored time from the future (clock moved back) does not count: it must not freeze the entry.
+ */
+export function supersedes(stored, incoming, now = Date.now()) {
+  return !!stored && stored > incoming && Date.parse(stored) <= now + 60000;
+}
+
 export function updateEntry(dir, provider, account, change, now = Date.now()) {
-  const cache = readCache(ensureStateDir(dir));
-  let entry = findEntry(cache, provider, account);
-  if (!entry) {
-    entry = { provider, account, observation: null, observedAt: null, fetchedAt: null, lastAttemptAt: null, lastError: null, pushed: null };
-    cache.accounts.push(entry);
-  }
-  change(entry);
-  cache.updatedAt = new Date(now).toISOString();
-  writePrivate(path.join(dir, 'latest.json'), `${JSON.stringify(cache, null, 2)}\n`);
-  return entry;
+  ensureStateDir(dir);
+  return withLock(dir, 'cache', () => {
+    const cache = readCache(dir);
+    let entry = findEntry(cache, provider, account);
+    if (!entry) {
+      entry = { provider, account, observation: null, observedAt: null, fetchedAt: null, lastAttemptAt: null, lastError: null, pushed: null };
+      cache.accounts.push(entry);
+    }
+    change(entry);
+    cache.updatedAt = new Date(now).toISOString();
+    writePrivate(path.join(dir, 'latest.json'), `${JSON.stringify(cache, null, 2)}\n`);
+    return entry;
+  });
 }
 
 export function recordSuccess(dir, observation, now = Date.now()) {
   return updateEntry(dir, observation.provider, observation.account, entry => {
-    entry.observation = observation;
-    entry.observedAt = observation.observedAt;
-    entry.fetchedAt = new Date(now).toISOString();
-    entry.lastAttemptAt = entry.fetchedAt;
-    entry.lastError = null;
+    const at = observation.observedAt, written = new Date(now).toISOString();
+    if (!supersedes(entry.lastAttemptAt, written, now)) entry.lastAttemptAt = written;
+    if (supersedes(entry.observedAt, at, now)) return;
+    // Windows this read could not see keep their earlier value, marked stale with its own time.
+    entry.observation = { ...observation, windows: mergeWindows(entry.observation, observation) };
+    entry.observedAt = at;
+    entry.fetchedAt = written;
+    if (!supersedes(entry.lastError?.at, at, now)) entry.lastError = null;
   }, now);
 }
 
-export function recordFailure(dir, provider, account, code, now = Date.now()) {
+/** `observedAt` is when the read failed; `now` is when it is written down. */
+export function recordFailure(dir, provider, account, code, now = Date.now(), observedAt = new Date(now).toISOString()) {
   return updateEntry(dir, provider, account, entry => {
-    entry.lastAttemptAt = new Date(now).toISOString();
-    entry.lastError = { code, at: entry.lastAttemptAt };
+    const written = new Date(now).toISOString();
+    if (!supersedes(entry.lastAttemptAt, written, now)) entry.lastAttemptAt = written;
+    if (supersedes(entry.observedAt, observedAt, now) || supersedes(entry.lastError?.at, observedAt, now)) return;
+    entry.lastError = { code, at: observedAt };
   }, now);
 }

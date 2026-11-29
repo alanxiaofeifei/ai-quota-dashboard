@@ -2,6 +2,10 @@
 // Percent is always REMAINING percent; null means unknown.
 export const errorCodes = ['not_installed', 'timeout', 'login_required', 'invalid_response', 'upstream_error', 'rate_limited', 'internal_error'];
 export const maxResetCredits = 20;
+/** Expiry dates kept for available credits beyond the detail cap, so the count can still age. */
+export const maxMoreExpiries = 200;
+/** An unread window keeps its last value this long: longer than the longest (weekly) window. */
+export const staleRetentionMs = 8 * 24 * 3600 * 1000;
 
 /** Carries a fixed code only; upstream text is never kept, logged or forwarded. */
 export class CollectError extends Error {
@@ -22,11 +26,30 @@ export function percent(value) {
 }
 
 export function window(id, label, remainingPercent, resetsAt, state = remainingPercent === null ? 'unknown' : 'ok') {
-  return { id, label, remainingPercent: state === 'ok' ? remainingPercent : null, resetsAt, state };
+  // A disabled window has neither a value nor a countdown.
+  return { id, label, remainingPercent: state === 'ok' ? remainingPercent : null, resetsAt: state === 'disabled' ? null : resetsAt, state };
+}
+
+/**
+ * Cache view of a new reading: a window that is unknown or missing now keeps the earlier value as
+ * state 'stale' with the time it was really observed. Explicitly disabled windows stay empty.
+ */
+export function mergeWindows(previous, next) {
+  const earlier = new Map();
+  for (const w of previous?.windows ?? []) {
+    if (w.state !== 'ok' && w.state !== 'stale') continue;
+    const observedAt = w.observedAt ?? previous.observedAt;
+    if (Date.parse(next.observedAt) - Date.parse(observedAt) <= staleRetentionMs) earlier.set(w.id, { ...w, state: 'stale', observedAt });
+  }
+  const merged = next.windows.map(w => w.state === 'unknown' && earlier.has(w.id) ? { ...earlier.get(w.id), label: w.label } : w);
+  const present = new Set(next.windows.map(w => w.id));
+  return [...merged, ...[...earlier.values()].filter(w => !present.has(w.id))];
 }
 
 /** The exact JSON body sent to POST /api/ext/collect. */
 export function wireBody({ provider, account, observedAt, plan, windows, resetCredits, error }) {
   if (error) return { provider, account, observedAt, windows: [], error };
-  return { provider, account, observedAt, ...(plan ? { plan } : {}), windows, ...(resetCredits ? { resetCredits } : {}) };
+  // Stale values belong to an earlier read: they are sent as unknown, never as part of this one.
+  const sent = windows.map(w => w.state === 'stale' ? { id: w.id, label: w.label, remainingPercent: null, resetsAt: null, state: 'unknown' } : w);
+  return { provider, account, observedAt, ...(plan ? { plan } : {}), windows: sent, ...(resetCredits ? { resetCredits } : {}) };
 }

@@ -1,6 +1,6 @@
 // Collect due accounts into the cache, then push whatever the dashboard has not seen yet.
 import { setTimeout as delay } from 'node:timers/promises';
-import { ensureStateDir, findEntry, readCache, recordFailure, recordSuccess, updateEntry } from './cache.mjs';
+import { ensureStateDir, findEntry, readCache, recordFailure, recordSuccess, supersedes, updateEntry } from './cache.mjs';
 import { readToken } from './config.mjs';
 import { pushObservation } from './push.mjs';
 import { CollectError, errorCodes } from './schema.mjs';
@@ -39,7 +39,7 @@ export async function collectInto(dir, due, options) {
     const now = (options.now ?? Date.now)();
     if (observation.error) {
       failed++;
-      recordFailure(dir, observation.provider, observation.account, observation.error, now);
+      recordFailure(dir, observation.provider, observation.account, observation.error, now, observation.observedAt);
       options.log('collect_failed', { provider: observation.provider, account: observation.account, code: observation.error });
     } else {
       recordSuccess(dir, observation, now);
@@ -78,8 +78,10 @@ export async function pushPending(dir, config, due, { fetch, sleep, signal, log:
       rejected ||= result.status === 'rejected';
       // A rejected or outdated payload is not resent; the next reading replaces it.
       updateEntry(dir, provider, account.label, e => {
-        e.pushed = { ...(e.pushed?.origin === config.dashboardUrl ? e.pushed : {}), origin: config.dashboardUrl, [marker]: observation.observedAt };
-      });
+        const marks = e.pushed?.origin === config.dashboardUrl ? e.pushed : {};
+        // Another process may already have pushed something newer.
+        if (!supersedes(marks[marker], observation.observedAt, now())) e.pushed = { ...marks, origin: config.dashboardUrl, [marker]: observation.observedAt };
+      }, now());
     }
   }
   return { status: rejected ? 'rejected' : 'ok' };

@@ -1,4 +1,4 @@
-// Real processes: the loop holds a kernel-released lock, so a second loop cannot start.
+// Real processes: the loop holds a claim file naming its process, so a second loop cannot start.
 import { describe, it, expect, afterEach } from 'vitest';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -51,7 +51,7 @@ describe.skipIf(process.platform !== 'linux')('single instance', () => {
     expect(existsSync(path.join(env.QUOTA_COLLECTOR_STATE_DIR, 'collector.pid'))).toBe(false);
     await expect(execute(process.execPath, [script, '--is-running'], { env })).rejects.toMatchObject({ code: 1 });
   });
-  it('is released by the kernel after SIGKILL (no stale lock)', async () => {
+  it('recognises a killed holder as stale after SIGKILL', async () => {
     const env = environment(), first = start(env);
     await first.started;
     expect(await isLocked(env.QUOTA_COLLECTOR_STATE_DIR)).toBe(true);
