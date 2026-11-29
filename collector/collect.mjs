@@ -1,0 +1,99 @@
+#!/usr/bin/env node
+// Headless quota collector. Zero dependencies, Node 24+. See docs/collector.md.
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ensureStateDir, findEntry, readCache, recordFailure, recordSuccess, stateDir } from './lib/cache.mjs';
+import { loadConfig } from './lib/config.mjs';
+import { acquireLock, isLocked } from './lib/lock.mjs';
+import { pair } from './lib/pair.mjs';
+import { dueIn, log, observe, runLoop, runOnce, targets } from './lib/runner.mjs';
+import { providers } from './providers/index.mjs';
+
+const usage = `Usage: node collector/collect.mjs <mode> [--no-push]
+  --once        collect enabled accounts once, update the cache and push
+  --loop        keep running with per-provider intervals (single instance)
+  --print       collect and print normalised JSON; never pushes
+  --pair        read a dashboard pairing code from stdin and store the token (0600)
+  --is-running  exit 0 if a loop is running, 1 otherwise
+  --no-push     with --once / --loop: update the cache only`;
+
+async function readStdin() {
+  let text = '';
+  for await (const chunk of process.stdin) {
+    text += chunk;
+    if (text.length > 4096) break;
+  }
+  return text;
+}
+
+export async function main(args, env = process.env, overrides = {}) {
+  const modes = args.filter(a => a !== '--no-push');
+  if (modes.length !== 1 || !['--once', '--loop', '--print', '--pair', '--is-running', '--help'].includes(modes[0])) {
+    console.error(usage);
+    return 2;
+  }
+  const mode = modes[0], push = !args.includes('--no-push');
+  const plugins = overrides.providers ?? providers, report = overrides.log ?? log;
+  if (mode === '--help') { console.log(usage); return 0; }
+  const dir = stateDir(env);
+  if (mode === '--is-running') return await isLocked(dir) ? 0 : 1;
+  if (mode === '--pair') {
+    const saved = await pair(await readStdin(), plugins, env);
+    console.log(`Paired with ${saved.origin}\nconfig: ${saved.configFile}\ntoken file (0600): ${saved.tokenFile}`);
+    return 0;
+  }
+  const config = await loadConfig(plugins, env);
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  const options = { providers: plugins, signal: controller.signal, env, log: report, push, fetch: overrides.fetch };
+  try {
+    if (mode === '--print') {
+      ensureStateDir(dir);
+      const output = [];
+      for (const target of targets(config, plugins)) {
+        const spacing = plugins[target.provider].minimumSpacingMinutes;
+        const cached = findEntry(readCache(dir), target.provider, target.account.label);
+        // Costly providers print the cached reading (with its real time) inside the minimum interval.
+        if (dueIn(cached, spacing)) {
+          output.push(cached.observation ?? { provider: target.provider, account: target.account.label, observedAt: cached.lastAttemptAt, windows: [], error: cached.lastError?.code ?? 'internal_error' });
+          continue;
+        }
+        const observation = await observe(target, { ...options, cwd: dir });
+        if (spacing) observation.error ? recordFailure(dir, target.provider, target.account.label, observation.error) : recordSuccess(dir, observation);
+        output.push(observation);
+      }
+      console.log(JSON.stringify(output, null, 2));
+      return output.some(o => o.error) ? 1 : 0;
+    }
+    if (mode === '--once') {
+      const result = await runOnce(config, dir, options);
+      return result.failed || !['ok', 'disabled'].includes(result.push) ? 1 : 0;
+    }
+    const release = await acquireLock(dir);
+    if (!release) { report('already_running'); return 0; }
+    try {
+      report('loop_started', { pid: process.pid, accounts: targets(config, plugins).length, push: push && !!config.dashboardUrl });
+      await runLoop(config, dir, options);
+      report('loop_stopped');
+    } finally {
+      await release();
+    }
+    return 0;
+  } catch (error) {
+    if (controller.signal.aborted) return 0;
+    throw error;
+  } finally {
+    process.removeListener('SIGTERM', stop);
+    process.removeListener('SIGINT', stop);
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main(process.argv.slice(2)).then(code => { process.exitCode = code; }, error => {
+    // Fixed codes only: paths, upstream text and stacks stay out of the log.
+    console.error(`collector_failed code=${/^[a-z_]{1,60}$/.test(error?.code ?? error?.message ?? '') ? error.code ?? error.message : 'internal_error'}`);
+    process.exitCode = 2;
+  });
+}
