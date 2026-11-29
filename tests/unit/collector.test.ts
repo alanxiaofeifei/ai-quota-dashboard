@@ -106,6 +106,31 @@ describe('collector cards', () => {
   for (const text of ['Opus · 周额度', 'Sonnet · 周额度', '剩余 38.5%', '剩余 0%']) expect(markup).toContain(text);
  });
 
+ it('projects sorted summary alerts and collector identity without internals', async () => {
+  const e = env(), token = await pair(e), now = Date.now();
+  const account = 'Synthetic alerts', observedAt = new Date(now - 1000).toISOString();
+  const resetsAt = new Date(now + 3600000).toISOString();
+  const expiresAt = new Date(now + 23 * 3600000).toISOString();
+  expect((await send(e, token, codex({ account, observedAt, windows: [win('weekly', 0, 'ok', resetsAt), win('five_hour', 20, 'ok', resetsAt)],
+   resetCredits: {availableCount: 1, credits: [credit(expiresAt)]} }))).status).toBe(200);
+  expect((await send(e, token, failure({ provider: 'claude', error: 'login_required' }))).status).toBe(200);
+  const id = await collectorCardId('codex', account);
+  const response = await worker.fetch(ext('summary', token), e);
+  expect(response.status).toBe(200);
+  const summary = await response.json() as Awaited<ReturnType<typeof extensionSummary>>;
+  expect(summary.providers.find(p => p.id === id)).toMatchObject({collectorProvider: 'codex', source: 'collector'});
+  expect(summary.providers.find(p => p.collectorProvider === 'claude')).toMatchObject({source: null, status: 'login_required'});
+  expect(summary.alerts).toEqual([
+   {id: `credits_expiring:${id}`, severity: 'critical', provider: 'codex', account, message: '重置券即将过期', resetsAt: expiresAt},
+   {id: `limit_reached:${id}:weekly`, severity: 'critical', provider: 'codex', account, window: 'weekly', message: '额度已用尽', resetsAt},
+   {id: expect.stringMatching(/^login_required:/), severity: 'critical', provider: 'claude', account: 'Synthetic A', message: '需要登录'},
+   {id: `near_limit:${id}:five_hour`, severity: 'warning', provider: 'codex', account, window: 'five_hour', message: '额度偏低 · 剩余 20%', resetsAt},
+  ]);
+  const later = await extensionSummary(e.DB, now + 7200001);
+  expect(later.alerts.find(a => a.id === `collector_offline:${id}`)).toMatchObject({severity: 'critical'});
+  expect(later.alerts.find(a => a.id === `collector_stale:${id}`)).toMatchObject({severity: 'warning'});
+ });
+
  it('shows actionable login guidance on the Antigravity card', () => {
   const collector = { provider: 'antigravity' as const, account: 'Synthetic B', error: 'login_required' as const, attemptAt: iso() };
   const markup = renderToStaticMarkup(createElement(CollectorErrorMessage, { collector, hasSnapshot: true, locale: 'zh-CN' }));
@@ -215,7 +240,7 @@ describe('collector cards', () => {
   const e = env(), token = await pair(e), other = env(), otherToken = await pair(other);
   await send(e, token, codex());
   expect((await send(other, token, codex())).status).toBe(401);
-  expect(await (await worker.fetch(ext('summary', otherToken), other)).json()).toEqual({ providers: [] });
+  expect(await (await worker.fetch(ext('summary', otherToken), other)).json()).toEqual({ providers: [], alerts: [] });
  });
  it('a collector heartbeat does not hide an offline browser extension', async () => {
   const e = env(), token = await pair(e);
@@ -235,7 +260,7 @@ describe('summary projection', () => {
   const response = await worker.fetch(ext('summary', token), e);
   const row = ((await response.json()) as { providers: Record<string, unknown>[] }).providers[0];
   expect(row).toEqual({
-   id: await collectorCardId('codex', 'Synthetic A'), name: 'Codex', providerType: 'chatgpt', accountLabel: 'Synthetic A', source: 'collector', reason: null, status: 'ok',
+   id: await collectorCardId('codex', 'Synthetic A'), name: 'Codex', providerType: 'chatgpt', collectorProvider: 'codex', accountLabel: 'Synthetic A', source: 'collector', reason: null, status: 'ok',
    usageUrl: 'https://chatgpt.com/codex/settings/usage', primary: { value: 75, unit: 'percent' }, reset_at: past, last_sync_at: observedAt, plan: 'pro',
    windows: [
     { id: 'five_hour', label: '5 小时窗口', remainingPercent: 75, resetsAt: past, state: 'ok', needsConfirmation: true },

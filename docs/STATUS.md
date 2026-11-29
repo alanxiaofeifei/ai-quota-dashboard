@@ -1,4 +1,16 @@
-# 当前检查点 · 采集器第二阶段（Claude Code + Antigravity 多账户）
+# 当前检查点 · 采集器第三阶段
+
+2026-11-29。任务入口 `P3.md`，本地分支 `feat/collector-p3` 从第二阶段合并提交 `f13b467` 开始。[第二阶段 PR #18](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/18)
+
+- `dca20a7` 提供零依赖 `quota` 命令。查询只读本机缓存，兼容 v1/v2。支持服务商筛选、版本化 JSON、窗口门禁、主动刷新和 30 秒监听。刷新只写本机缓存，Claude 最短 30 分钟，显式 `--force` 可跳过。[Agent 安装和门禁](agent-quota.md)
+- 同一套规则覆盖窗口额度偏低或用尽、重置券到期、采集数据过期、离线和需要登录。设备摘要新增 `alerts` 和采集卡的 `collectorProvider`。Worker 沿用原有公开契约字段、设备鉴权和限流。无需 D1 迁移。
+- `f56e35e` 将告警接入顶部「需要关注」和卡片徽标。手机和平板用单列、固定顶部计数和 44 px 操作目标。原生对话框通过 Escape 和焦点恢复检查。[390 × 844](images/mobile/demo-mobile-390x844-dark.png) · [768 × 1024](images/mobile/demo-mobile-768x1024-light.png) · [重置券行](images/mobile/demo-collector-390x844-light.png)
+- 门禁通过（Node 24.22.1、npm 11.21.1、Wrangler 4.162.0）。`npm ci`、`npm run typecheck`、`npm test`（255）、`npm run build`（Worker dry run）、`npm run test:extension`（44）、`npm run test:manifest`（17）、`git diff --check`。Chrome 156.0.8078.47 对本地只读演示验证了 390×844、768×1024 的深色及亮色布局。
+- 本阶段交付为本地提交，未推送、合并或部署。集成者审阅后再走 PR 和部署，采集机所有者按指南安装链接并用已配置的账户做真实读数验收。
+
+---
+
+# 此前检查点 · 采集器第二阶段（Claude Code + Antigravity 多账户）
 
 2026-11-29。任务入口 `P2.md`，本地分支 `feat/collector-p2` 从第一阶段的合并提交 `3759666` 开始。[第一阶段 PR #17](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/17)
 

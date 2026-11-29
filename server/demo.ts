@@ -20,7 +20,7 @@ function demoCollector(provider:'codex'|'antigravity',now:number):Provider {
  const at=(hours:number)=>new Date(now+hours*3600000).toISOString(),observedAt=at(-0.05);
  const window=(id:string,remainingPercent:number|null,hours:number|null,state:'ok'|'disabled'='ok')=>({id,label:id,remainingPercent,resetsAt:hours===null?null:at(hours),state});
  const observation:Observation={provider:provider as CollectorProvider,account:'演示账户',observedAt,plan:provider==='codex'?'pro':null,error:null,
-  windows:provider==='codex'?[window('five_hour',72,3),window('weekly',41,90)]:[window('gemini_weekly',58,101),window('gemini_five_hour',87,4),window('claude_gpt_weekly',12,122),window('claude_gpt_five_hour',null,null,'disabled')],
+  windows:provider==='codex'?[window('five_hour',10,3),window('weekly',41,90)]:[window('gemini_weekly',58,101),window('gemini_five_hour',87,4),window('claude_gpt_weekly',0,122),window('claude_gpt_five_hour',null,null,'disabled')],
   resetCredits:provider==='codex'?{availableCount:2,credits:[{title:'演示重置券',status:'available',grantedAt:at(-480),expiresAt:at(40)},{title:'演示重置券',status:'available',grantedAt:at(-240),expiresAt:at(400)}]}:null};
  const type=provider==='codex'?'chatgpt':'antigravity';
  return {id:`demo-collector-${provider}`,type,label:provider==='codex'?'Codex':'Antigravity',accountLabel:'演示账户',source:'collector',region:'cn',nextAllowedFetch:0,credentialSlots:[],

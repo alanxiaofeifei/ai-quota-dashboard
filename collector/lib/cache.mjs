@@ -1,6 +1,6 @@
 // latest.json: last good observation per provider+account. Failures never overwrite values.
 // Every read-modify-write holds a cross-process lock, and entries only move forward in time.
-import { readFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { home } from './config.mjs';
 import { ensureStateDir, writePrivate } from './files.mjs';
@@ -12,14 +12,18 @@ export const cacheVersion = 2;
 export const stateDir = (env = process.env) => env.QUOTA_COLLECTOR_STATE_DIR || path.join(home(env), '.local', 'state', 'quota-collector');
 
 export function readCache(dir) {
+  let fd;
   try {
-    const value = JSON.parse(readFileSync(path.join(dir, 'latest.json'), 'utf8'));
+    fd = openSync(path.join(dir, 'latest.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (!fstatSync(fd).isFile()) throw new Error('invalid_cache');
+    const value = JSON.parse(readFileSync(fd, 'utf8'));
     if (Array.isArray(value?.accounts)) {
       if (value.version === cacheVersion) return value;
       // v2 accepts both v1 window shapes. The next locked update persists the upgrade.
       if (value.version === 1) return { ...value, version: cacheVersion };
     }
   } catch { /* missing or damaged: start empty, the next read refills it */ }
+  finally { if (fd !== undefined) closeSync(fd); }
   return { version: cacheVersion, updatedAt: null, accounts: [] };
 }
 

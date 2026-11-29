@@ -8,6 +8,8 @@ import { overview, snapshotStatement } from './db';
 import { ingestCollect } from './collector';
 import { collectorTargets, resetCreditView } from '../shared/collector';
 import type { Provider } from '../shared/contracts';
+import { collectorHeartbeat, overviewAlertEntry } from '../shared/overview-alerts';
+import { quotaAlerts } from '../shared/quota-alerts';
 import { json } from './api';
 export async function hashToken(token:string){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,'0')).join('')}
 export function constantEqual(a:string,b:string){let diff=a.length^b.length;for(let i=0;i<64;i++)diff|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return diff===0}
@@ -132,9 +134,12 @@ export async function handleExtension(request:Request,env:Env):Promise<Response>
 // Explicit projection: never serialize Provider, credentials, device or locator records.
 export async function extensionSummary(db:D1Database,now=Date.now()){
  const [providers,config]=await Promise.all([overview(db),syncConfig(db)]);
- return {providers:providers.sort((a,b)=>a.type.localeCompare(b.type)||(a.accountLabel??'默认账户').localeCompare(b.accountLabel??'默认账户')).map(p=>{
+ const heartbeat=collectorHeartbeat(config.devices,now);
+ const entries: ReturnType<typeof overviewAlertEntry>[]=[];
+ const rows=providers.sort((a,b)=>a.type.localeCompare(b.type)||(a.accountLabel??'默认账户').localeCompare(b.accountLabel??'默认账户')).map(p=>{
  const sources=config.sources.filter(s=>s.providerId===p.id&&s.enabled);
  const statuses=sources.map(s=>config.statuses.find(st=>st.sourceId===s.id));
+ entries.push(overviewAlertEntry(p,heartbeat,statuses,now));
  const offline=sources.length>0&&!config.devices.some(d=>!d.collector&&d.revokedAt===null&&now-(d.lastSeen??d.createdAt)<=Math.min(...sources.map(s=>s.intervalMinutes))*120000);
  // A collector snapshot keeps its own threshold, even with a (slower) browser source attached.
  const stale=!p.snapshot||now-Date.parse(p.snapshot.observedAt)>(sources.length&&p.snapshot.source!=='collector'?Math.min(...sources.map(s=>s.intervalMinutes))*120000:p.snapshot.staleAfter*1000)||p.snapshot.items.some(i=>i.state==='stale')||statuses.some(st=>st&&!st.lastSuccess)||p.snapshot?.source==='extension'&&sources.length>0&&!statuses.some(st=>st?.lastSuccess);
@@ -143,14 +148,17 @@ export async function extensionSummary(db:D1Database,now=Date.now()){
  const primary=p.snapshot?.items[0];
  const reason=failed??statuses.find(s=>s&&s.status!=='ok')?.status??(p.type==='openrouter'&&primary?.amount==null?'management_key_required':!sources.length&&config.sources.some(s=>s.providerId===p.id)?'disabled':!p.snapshot?'not_synced':null);
  return {id:p.id,name:p.label,providerType:p.type,accountLabel:p.accountLabel??'默认账户',source:p.snapshot?.source??null,reason,usageUrl:p.usageUrl??officialUrl(p.type,p.region),primary:primary?{value:primary.amount,unit:primary.unit}:null,reset_at:primary?.resetAt??p.snapshot?.items.find(i=>i.resetAt)?.resetAt??null,last_sync_at:p.snapshot?.observedAt??null,status,...collectorSummary(p,now)};
- })};
+ });
+ return {providers:rows,alerts:quotaAlerts(entries,now)};
 }
 
 // Windows and reset credits of collector-fed snapshots, field by field (no ids of credits, no tokens).
 function collectorSummary(p:Provider,now:number){
- if(!p.collector||p.snapshot?.source!=='collector')return {};
+ if(!p.collector)return {};
+ const collectorProvider=p.collector.provider;
+ if(p.snapshot?.source!=='collector')return {collectorProvider};
  const table=Object.entries(collectorTargets[p.collector.provider].windows),credits=p.snapshot.facts.resetCredits;
  const windows=p.snapshot.items.flatMap(i=>{const found=table.find(([,w])=>w.item===i.id);return found?[{id:found[0],label:found[1].label,remainingPercent:i.amount===null?null:Number(i.amount),resetsAt:i.resetAt,state:i.state??'ok',...(i.state==='stale'?{observedAt:i.observedAt}:{}),needsConfirmation:i.resetAt!==null&&Date.parse(i.resetAt)<=now}]:[]});
  const view=credits?resetCreditView(credits,now):null;
- return {plan:p.snapshot.facts.plan??null,windows,resetCredits:view?{availableCount:view.availableCount,nextExpiresAt:view.nextExpiresAt,expiringSoon:view.expiringSoon,...(view.incomplete?{incomplete:true}:{}),credits:view.credits.map(c=>({title:c.title,status:c.status,grantedAt:c.grantedAt,...(c.expiresAt===undefined?{}:{expiresAt:c.expiresAt})}))}:null};
+ return {collectorProvider,plan:p.snapshot.facts.plan??null,windows,resetCredits:view?{availableCount:view.availableCount,nextExpiresAt:view.nextExpiresAt,expiringSoon:view.expiringSoon,...(view.incomplete?{incomplete:true}:{}),credits:view.credits.map(c=>({title:c.title,status:c.status,grantedAt:c.grantedAt,...(c.expiresAt===undefined?{}:{expiresAt:c.expiresAt})}))}:null};
 }
