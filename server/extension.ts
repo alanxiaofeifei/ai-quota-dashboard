@@ -5,7 +5,7 @@ import { InputError, object, only } from '../shared/contracts';
 import { defaultSources, parseDefaultInterval, parseIngest, parseSource, type Device, type SyncSource, type SyncStatus } from '../shared/extension';
 import { base64, boundedText } from './security';
 import { overview, snapshotStatement } from './db';
-import { deviceCollectorAccounts } from './collector-accounts';
+import { deviceCollectorAccounts, seedCollectorAccounts } from './collector-accounts';
 import { ingestCollect } from './collector';
 import { collectorTargets, resetCreditView } from '../shared/collector';
 import type { Provider } from '../shared/contracts';
@@ -109,6 +109,7 @@ export async function handleExtension(request:Request,env:Env):Promise<Response>
  }
  if(path==='/api/ext/config'){if(b.addPage!==undefined){only(b,['addPage']);return addPage(env.DB,b.addPage)}only(b,['sources','defaultIntervalMinutes']);return saveSources(env.DB,b.sources,b.defaultIntervalMinutes)}
  if(path==='/api/ext/collect')return json(await ingestCollect(env.DB,device.id,b,now));
+ if(path==='/api/ext/collector-accounts')return seedCollectorAccounts(env.DB,device.id,b,now);
  if(path==='/api/ext/ingest'){
  const ingest=parseIngest(b,now),config=await syncConfig(env.DB),source=config.sources.find(s=>s.id===ingest.sourceId&&s.providerId===ingest.providerId&&s.enabled);
  if(!source)throw new InputError('invalid_source');

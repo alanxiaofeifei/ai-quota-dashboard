@@ -1,5 +1,5 @@
-import { accountEmail, collectorAccountLabel, isolatedHome, isCollectorProvider, MAX_COLLECTOR_CARDS, type CollectorAccount, type CollectorAccountStatus } from '../shared/collector-accounts';
-import { InputError, only } from '../shared/contracts';
+import { accountEmail, collectorAccountHome, collectorAccountLabel, isCollectorProvider, MAX_COLLECTOR_CARDS, type CollectorAccount, type CollectorAccountStatus, type SeedResult } from '../shared/collector-accounts';
+import { InputError, object, only } from '../shared/contracts';
 
 // Deterministic UUID-shaped id: concurrent first pushes converge on the same row.
 export async function collectorCardId(provider: string, account: string): Promise<string> {
@@ -27,7 +27,7 @@ export const allowsCollectorCard = (id: string) => `NOT EXISTS(
 const project = ({id, provider, label, home, enabled}: Row): CollectorAccount => ({id, provider, label, home, enabled: enabled === 1});
 
 export async function deviceCollectorAccounts(db: D1Database) {
- const {results} = await db.prepare('SELECT id,provider,label,home,enabled,removed_at FROM collector_accounts ORDER BY created_at,id').all<Row & {removed_at: number | null}>();
+ const {results} = await db.prepare('SELECT id,provider,label,home,enabled,removed_at FROM collector_accounts ORDER BY created_at,rowid').all<Row & {removed_at: number | null}>();
  return {configured: results.length > 0, accounts: results.filter(row => row.removed_at === null).map(project)};
 }
 
@@ -39,7 +39,7 @@ export async function settingsCollectorAccounts(db: D1Database) {
   CASE WHEN s.source='collector' THEN json_extract(s.facts_json,'$.accountEmail') END AS email
   FROM collector_accounts a LEFT JOIN providers p ON p.id=a.id
   LEFT JOIN snapshots s ON s.provider_id=a.id
-  WHERE a.removed_at IS NULL ORDER BY a.created_at,a.id`).all<Row & {
+  WHERE a.removed_at IS NULL ORDER BY a.created_at,a.rowid`).all<Row & {
    attempt_at: string | null; error: string | null; observed_at: string | null; email: string | null;
   }>();
  const accounts: CollectorAccountStatus[] = results.map(row => {
@@ -50,29 +50,66 @@ export async function settingsCollectorAccounts(db: D1Database) {
  return {accounts};
 }
 
+type Provider = CollectorAccount['provider'];
+
+async function rateLimited(db: D1Database, id: string, limit: number, now: number) {
+ const rate = await db.prepare(`INSERT INTO auth_rate(id,hits,reset_at) VALUES(?1,1,?2)
+  ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN reset_at<=?3 THEN 1 ELSE hits+1 END,
+  reset_at=CASE WHEN reset_at<=?3 THEN excluded.reset_at ELSE reset_at END RETURNING hits`)
+  .bind(id, now + 60000, now).first<{hits: number}>();
+ return !rate || rate.hits > limit;
+}
+
+function accountInput(body: Record<string, unknown>) {
+ const {provider} = body, label = collectorAccountLabel(body.label);
+ if (!isCollectorProvider(provider)) throw new InputError('invalid_provider');
+ if (!label) throw new InputError('invalid_account_label');
+ const home = collectorAccountHome(provider, body.home);
+ if (home === undefined) throw new InputError('invalid_home');
+ return {provider, label, home, homeGiven: body.home !== undefined && body.home !== null};
+}
+
+// An existing card for the id is reused and costs no new slot; otherwise the shared cap applies.
+const fitsCap = (id: string, limit: string) => `(EXISTS(SELECT 1 FROM providers WHERE id=${id} AND source_mode='collector') OR ${collectorCardCount}<${limit})`;
+
+async function insertAccount(db: D1Database, id: string, provider: Provider, label: string, home: string | null, now: number) {
+ // OR IGNORE: the PK, UNIQUE(provider,label) and the live partial indexes (single login, isolated
+ // HOME, one primary-HOME Antigravity) decide conflicts, including rows that are soft-removed.
+ const inserted = await db.prepare(`INSERT OR IGNORE INTO collector_accounts(id,provider,label,home,created_at,updated_at)
+  SELECT ?1,?2,?3,?4,?5,?5 WHERE ${fitsCap('?1', '?6')}`).bind(id, provider, label, home, now, MAX_COLLECTOR_CARDS).run();
+ return inserted.meta.changes === 1;
+}
+
+/** Why a live row blocks `(provider, home)` for account `id`: same single login, same isolated HOME, or the primary HOME. */
+async function liveConflict(db: D1Database, id: string, provider: Provider, home: string | null): Promise<SeedResult | null> {
+ const other = await db.prepare(`SELECT provider,home FROM collector_accounts WHERE id<>?1 AND removed_at IS NULL AND (
+   home=?2 OR (provider=?3 AND provider IN ('codex','claude')) OR (?3='antigravity' AND ?2 IS NULL AND provider='antigravity' AND home IS NULL)
+  ) LIMIT 1`).bind(id, home, provider).first<{provider: string; home: string | null}>();
+ if (!other) return null;
+ return provider === 'antigravity' && home === null && other.home === null ? 'collector_primary_home_conflict' : 'collector_account_conflict';
+}
+
 export async function changeCollectorAccounts(db: D1Database, body: Record<string, unknown>, now: number) {
- const rate = await db.prepare(`INSERT INTO auth_rate(id,hits,reset_at) VALUES('operator:collector-accounts',1,?)
-  ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN reset_at<=? THEN 1 ELSE hits+1 END,
-  reset_at=CASE WHEN reset_at<=? THEN excluded.reset_at ELSE reset_at END RETURNING hits`)
-  .bind(now + 60000, now, now).first<{hits: number}>();
- if (!rate || rate.hits > 60) return Response.json({error: 'rate_limited'}, {status: 429, headers: {'Retry-After': '60'}});
+ if (await rateLimited(db, 'operator:collector-accounts', 60, now)) return Response.json({error: 'rate_limited'}, {status: 429, headers: {'Retry-After': '60'}});
 
  if (body.action === 'add') {
   only(body, ['action', 'provider', 'label', 'home']);
-  const {provider} = body, label = collectorAccountLabel(body.label);
-  if (!isCollectorProvider(provider)) throw new InputError('invalid_provider');
-  if (!label) throw new InputError('invalid_account_label');
-  const home = provider === 'antigravity' ? isolatedHome(body.home) : null;
-  if (provider === 'antigravity' ? home === null : body.home !== undefined) throw new InputError('invalid_home');
+  const {provider, label, home, homeGiven} = accountInput(body);
   const id = await collectorCardId(provider, label);
-  const inserted = await db.prepare(`INSERT OR IGNORE INTO collector_accounts(id,provider,label,home,created_at,updated_at)
-   SELECT ?1,?2,?3,?4,?5,?5 WHERE EXISTS(SELECT 1 FROM providers WHERE id=?1 AND source_mode='collector')
-    OR ${collectorCardCount}<?6`).bind(id, provider, label, home, now, MAX_COLLECTOR_CARDS).run();
-  if (inserted.meta.changes === 1) return Response.json({id}, {status: 201});
-  const conflict = await db.prepare(`SELECT id FROM collector_accounts WHERE id=?1 OR (
-    removed_at IS NULL AND (home=?2 OR (provider=?3 AND provider IN ('codex','claude')))
-   ) LIMIT 1`).bind(id, home, provider).first();
-  if (conflict) throw new InputError('collector_account_conflict', 409);
+  // Re-adding a soft-removed label restores that row; an omitted HOME keeps the previous one.
+  // OR IGNORE leaves the row removed when the restore would break a live constraint.
+  const restored = await db.prepare(`UPDATE OR IGNORE collector_accounts SET removed_at=NULL,enabled=1,
+   home=CASE WHEN ?2 THEN ?3 ELSE home END,updated_at=?4 WHERE id=?1 AND removed_at IS NOT NULL AND ${fitsCap('?1', '?5')}`)
+   .bind(id, homeGiven ? 1 : 0, home, now, MAX_COLLECTOR_CARDS).run();
+  if (restored.meta.changes === 1) {
+   const row = await db.prepare('SELECT home FROM collector_accounts WHERE id=?').bind(id).first<{home: string | null}>();
+   return Response.json({id, home: row?.home ?? null, restored: true}, {status: 200});
+  }
+  if (await insertAccount(db, id, provider, label, home, now)) return Response.json({id, home, restored: false}, {status: 201});
+  const row = await db.prepare('SELECT removed_at,home FROM collector_accounts WHERE id=?').bind(id).first<{removed_at: number | null; home: string | null}>();
+  if (row && row.removed_at === null) throw new InputError('collector_account_conflict', 409);
+  const conflict = await liveConflict(db, id, provider, row && !homeGiven ? row.home : home);
+  if (conflict) throw new InputError(conflict, 409);
   throw new InputError('collector_card_limit', 422);
  }
 
@@ -84,4 +121,34 @@ export async function changeCollectorAccounts(db: D1Database, body: Record<strin
   WHERE id=? AND removed_at IS NULL`).bind(body.action === 'enable' ? 1 : 0, removedAt, now, body.id).run();
  if (!result.meta.changes) throw new InputError('not_found', 404);
  return Response.json({ok: true});
+}
+
+/**
+ * POST /api/ext/collector-accounts: the collector registers its local config accounts before it
+ * relies on the dashboard roster. Additive and idempotent: live rows (and their HOME / enabled
+ * state) belong to Settings, soft-removed rows stay removed, and nothing is deleted for room.
+ */
+export async function seedCollectorAccounts(db: D1Database, deviceId: string, body: Record<string, unknown>, now: number) {
+ only(body, ['accounts']);
+ if (!Array.isArray(body.accounts) || body.accounts.length > MAX_COLLECTOR_CARDS) throw new InputError();
+ const items = body.accounts.map(raw => {
+  const item = object(raw);
+  only(item, ['provider', 'label', 'home']);
+  return accountInput(item);
+ });
+ if (new Set(items.map(({provider, label}) => `${provider}\0${label}`)).size !== items.length) throw new InputError('duplicate_account_label');
+ // Within the device limit: a collector seeds once per start and retries only after failures.
+ if (await rateLimited(db, `ext-seed:${deviceId}`, 10, now)) return Response.json({error: 'rate_limited'}, {status: 429, headers: {'Retry-After': '60'}});
+ const results: {provider: Provider; label: string; result: SeedResult}[] = [];
+ for (const {provider, label, home} of items) {
+  const id = await collectorCardId(provider, label);
+  let result: SeedResult;
+  if (await insertAccount(db, id, provider, label, home, now)) result = 'added';
+  else {
+   const row = await db.prepare('SELECT removed_at FROM collector_accounts WHERE id=?').bind(id).first<{removed_at: number | null}>();
+   result = row ? row.removed_at === null ? 'exists' : 'removed' : await liveConflict(db, id, provider, home) ?? 'collector_card_limit';
+  }
+  results.push({provider, label, result});
+ }
+ return Response.json({...await deviceCollectorAccounts(db), results});
 }

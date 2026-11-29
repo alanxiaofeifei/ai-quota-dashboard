@@ -7,6 +7,7 @@ export function database(migrate=true): D1Database {
  if(migrate)sqlite.exec(readFileSync(new URL('../../migrations/0002_sync.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../../migrations/0003_extension_accounts.sql',import.meta.url),'utf8'));
  sqlite.exec(readFileSync(new URL('../../migrations/0004_collector_accounts.sql',import.meta.url),'utf8'));
+ sqlite.exec(readFileSync(new URL('../../migrations/0005_collector_primary_home.sql',import.meta.url),'utf8'));
  const make=(sql: string,values: SQLInputValue[]=[]): D1PreparedStatement=>{
   const statement=()=>sqlite.prepare(sql);
   const run=()=>{const info=statement().run(...values);return {success:true,results:[],meta:{changes:Number(info.changes),last_row_id:Number(info.lastInsertRowid),duration:0,rows_read:0,rows_written:0,size_after:0,changed_db:true}}};

@@ -177,7 +177,7 @@ describe('retry deadlines and observation times', () => {
     const plugin = { codex: { minimumSpacingMinutes: 0, collect: async () => { phase = 'observing'; throw new CollectError('timeout'); } } };
     const fetch = vi.fn(async () => ok());
     await runOnce({ dashboardUrl: 'https://quota.example.invalid', tokenFile: write('token', 'S'.repeat(43)), accounts: { codex: [{ label: 'A' }] } }, dir, options({ providers: plugin, fetch, now }));
-    expect(JSON.parse(fetch.mock.calls.find(([, init]) => init.method === 'POST')[1].body).observedAt).toBe(new Date(observed).toISOString());
+    expect(JSON.parse(fetch.mock.calls.find(([url, init]) => init.method === 'POST' && url.endsWith('/api/ext/collect'))[1].body).observedAt).toBe(new Date(observed).toISOString());
     expect(findEntry(readCache(dir), 'codex', 'A')).toMatchObject({ lastAttemptAt: new Date(written).toISOString(), lastError: { at: new Date(observed).toISOString() } });
   });
 });

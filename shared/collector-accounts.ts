@@ -38,3 +38,16 @@ export function isolatedHome(value: unknown): string | null {
  if (value.startsWith('/') && /^(?:boot|dev|etc|proc|run|sys|usr|bin|sbin|lib(?:32|64|x32)?)(?:\/|$)/.test(value.slice(1))) return null;
  return value;
 }
+
+/**
+ * HOME of a roster entry. Omitted / null means the collector's primary HOME, which only one live
+ * Antigravity account may use; other providers never take a HOME. Returns undefined when invalid.
+ */
+export function collectorAccountHome(provider: CollectorProvider, value: unknown): string | null | undefined {
+ if (value === undefined || value === null) return null;
+ return provider === 'antigravity' ? isolatedHome(value) ?? undefined : undefined;
+}
+
+/** Fixed per-item outcomes of POST /api/ext/collector-accounts. Only `collector_card_limit` leaves the account unregistered. */
+export const seedResults = ['added', 'exists', 'removed', 'collector_account_conflict', 'collector_primary_home_conflict', 'collector_card_limit'] as const;
+export type SeedResult = typeof seedResults[number];

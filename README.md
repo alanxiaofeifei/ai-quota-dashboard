@@ -102,7 +102,7 @@ collector/ensure-running.sh             # 后台常驻（可放进 @reboot / 每
 
 看板自动建立「采集器」卡片：各窗口剩余百分比、重置倒计时、套餐、重置券张数与最近过期时间，72 小时内过期会进入「需要关注」。`GET /api/ext/summary` 同时返回这些字段供 Agent 读取。配置、缓存格式、多账户与排错见 [采集器说明](docs/collector.md)。同机 Agent 可用 `quota check` 判断能否启动任务，其他机器可读设备摘要。[Agent 额度查询指南](docs/agent-quota.md)
 
-Claude Code 每次采集发送一条简短 Haiku 请求，默认每 45 分钟一次，最低 30 分钟。`--once` 和 `--print` 也遵守此间隔。在看板「设置 → 账号管理」添加、停用和移除采集账号。Antigravity 的每个账号用 [独立 HOME 登录](docs/collector.md#agy-login)。Codex 和 Claude Code 各使用一个当前 CLI 登录，CLI 提供邮箱时只在 Access 总览和设置中显示。
+Claude Code 每次采集发送一条简短 Haiku 请求，默认每 45 分钟一次，最低 30 分钟。`--once` 和 `--print` 也遵守此间隔。采集器启动时自动把本机配置的账号登记到看板，之后在「设置 → 账号管理」添加、停用、移除或恢复采集账号。Antigravity 可有一个账号使用采集器主 HOME，其余账号各用 [独立 HOME 登录](docs/collector.md#agy-login)。Codex 和 Claude Code 各使用一个当前 CLI 登录，CLI 提供邮箱时只在 Access 总览和设置中显示。
 
 「需要关注」位于看板顶部，手机和平板（≤768 px）采用单列。以下是合成数据预览。
 

@@ -83,13 +83,22 @@ Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包�
 
 ## 设置与账号名单
 
-1. 用 Cloudflare Access 登录，打开「设置 → 账号管理 → 添加账号」。选择服务商，输入该服务商下唯一且沿用既有拼写的标签。Antigravity 必须填写独立 HOME，支持绝对路径与 `~/…`。采集器在自己的主目录下展开 `~`，并检查实际目录没有与其他账号或主 HOME 重合。
-2. Codex 与 Claude Code 各支持登记一条，使用采集机上当前 CLI 登录。需要登录时，由所有者在运行采集器的 Linux 用户下执行 `codex login` 或在登录 shell 中执行 `claude auth login`。本采集器没有接入这两个 CLI 的多登录管理。Antigravity 按保存后显示的命令完成下方 [独立 HOME 登录](#agy-login)。
-3. 可确认停用、重新启用或移除。停用会跳过该账号并隐藏卡片。移除后名单隐藏，观测和标签保留；当前界面未提供恢复移除条目的操作。名单与自动创建的卡片共用 16 个名额，保留的旧卡片仍计入上限。
+1. 用 Cloudflare Access 登录，打开「设置 → 账号管理 → 添加账号」。选择服务商，输入该服务商下唯一且沿用既有拼写的标签。
+2. Antigravity 的 HOME 可以留空，但最多只有一个未移除的 Antigravity 账号留空：它使用运行采集器的 Linux 用户的主 HOME，与本机配置中不写 `home` 的项相同。已有这样的账号时，新的 Antigravity 账号必须填写独立 HOME（绝对路径或 `~/…`），否则返回「已有一个 Antigravity 账号使用采集器主 HOME」。独立 HOME 不能含 `.` / `..`、敏感目录或系统目录，彼此不能重复。采集器在自己的主目录下展开 `~`，按 `realpath` 检查实际目录不是主 HOME、也不与其他账号重合，并只通过子进程的 `HOME` 环境变量传入，不经过 shell。
+3. Codex 与 Claude Code 各支持登记一条，使用采集机上当前 CLI 登录。需要登录时，由所有者在运行采集器的 Linux 用户下执行 `codex login` 或在登录 shell 中执行 `claude auth login`。本采集器没有接入这两个 CLI 的多登录管理。Antigravity 独立 HOME 账号按保存后显示的命令完成下方 [独立 HOME 登录](#agy-login)。
+4. 可确认停用、重新启用或移除。停用会跳过该账号并隐藏卡片。移除是软移除：名单隐藏，观测和标签保留。之后用同一服务商和标签再次「添加账号」会恢复该条目（重新启用；填写了新的有效 HOME 则更新，留空则沿用原 HOME），返回 200。若恢复会违反现有约束（第二个 Codex / Claude、重复的独立 HOME、第二个主 HOME Antigravity）仍返回 409。名单与自动创建的卡片共用 16 个名额，保留的旧卡片仍计入上限。
 
-设置保存第一条账号后，已配对的采集器改用看板名单。升级时请登记采集机原配置中要继续读取的所有账号，保留 provider 和标签以沿用原卡片。Antigravity 已有独立 HOME 时填原路径；使用主 HOME 的旧项需单独建立一个隔离目录并由所有者登录。看板无法从旧读数恢复本地 HOME 配置。
+### 自动登记本机账号
 
-设置里的名单由 `GET /api/ext/collector-accounts` 通过设备令牌拉取（无邮箱）。`--once` 启动时拉取一次；`--loop` 启动后最多每 60 秒拉取一次，遵守 429 的 `Retry-After`。连接失败用同一看板上一次成功保存的 `collector-accounts.json`（状态目录内，0600），冷启动且从未取得有效名单时才用本机 `config.json` 的 `accounts`。停用项和已移除项都不启动 CLI；曾启用管理但现为空的名单仍有效。未连接看板时继续使用本机配置。可用 `--once --no-push` 拉取名单并在本地采集核对。
+已配对的采集器在依赖看板名单之前，先把本机 `config.json` 的 `accounts` 登记到看板：`--loop` 启动时和每次 `--once`（配置了 `dashboardUrl` 且未加 `--no-push`）发送 `POST /api/ext/collector-accounts`，正文只有 `{accounts:[{provider,label,home?}]}`，没有邮箱或令牌。主 HOME 下的路径以 `~/…` 登记，指向主 HOME 本身或不写 `home` 的 Antigravity 项登记为主 HOME。因此先在设置里添加账号，也不会让采集器丢掉本机原有账号。
+
+- 登记只做增量，可重复执行：没有该 `(provider, label)` 时新建，卡片 ID 仍按 provider + 标签计算，沿用原卡片；已存在的条目不改 HOME、启用状态和标签，编辑以设置为准；已软移除的标签不会被自动恢复，只能在设置里重新添加。
+- 超出 16 个名额的项逐项返回 `collector_card_limit`，不会删除已有条目腾位置。与现有登录冲突的项（同一 Codex / Claude、同一主 HOME 或独立 HOME 已用其他标签登记）返回冲突，由已登记的标签代表这个登录。
+- 每个设备每分钟最多 10 次登记，并共用 `/api/ext/*` 每分钟 120 次的限额。一次登记成功后，本进程只按下文拉取名单；失败时每分钟重试一次。
+
+登记成功后，看板名单是采集目标的来源，本机 `config.json` 只用于首次登记和离线后备，采集器不会把名单或邮箱写回 `config.json`。私有名单缓存记录看板已确认的本机标签：已确认但不在名单里的标签表示已在设置中移除，不再采集；看板尚未确认的本机账号（登记失败、名额已满、`--no-push`、旧版 Worker）继续按本机配置采集，宁可多采集也不丢账号。已由名单覆盖同一登录的本机项（同一 Codex / Claude、主 HOME Antigravity 或同一实际 HOME）不重复采集。日志只写 provider 和标签。
+
+名单由 `GET /api/ext/collector-accounts` 通过设备令牌拉取（无邮箱），登记请求的响应同样返回合并后的名单及逐项结果。`--once` 启动时登记或拉取一次；`--loop` 启动后最多每 60 秒拉取一次，遵守 429 的 `Retry-After`。连接失败用同一看板上一次成功保存的 `collector-accounts.json`（状态目录内，0600，`version: 2`；读取 v1 时视为尚无已确认标签），并加上尚未确认的本机账号；从未取得有效名单时用本机 `config.json` 的 `accounts`。停用项和已移除项都不启动 CLI。未连接看板时继续使用本机配置。可用 `--once --no-push` 拉取名单并在本地采集核对（不登记）。
 
 <a id="agy-login"></a>
 
@@ -106,7 +115,7 @@ Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包�
    ```
 
 2. 复制终端打印的 Google 登录 URL，在已登录第二个 Google 账户的浏览器资料中打开。选中第二个账户并完成授权，把浏览器显示的授权码粘贴回 `agy` 终端。确认登录成功后退出 `agy`。
-3. 已在设置登记时，等待采集器刷新名单，或运行 `node collector/collect.mjs --once --no-push` 读取后，再用 `--print` 核对各标签的读数。未连接看板时，将标签和独立 HOME 填入本机 `accounts.antigravity`，重启常驻采集器。
+3. 已在设置登记时，等待采集器刷新名单，或运行 `node collector/collect.mjs --once --no-push` 读取后，再用 `--print` 核对各标签的读数。也可以把标签和独立 HOME 填入本机 `accounts.antigravity` 并重启常驻采集器，启动时会自动登记到看板。
 4. 若卡片显示「需要登录」，使用该账号的独立 HOME 重做以上步骤。两个真实登录是否隔离由所有者核对；本阶段使用模拟 CLI 验证两个 HOME 的参数、缓存与采集行为。
 
 ## 运行
@@ -117,7 +126,7 @@ Codex 和 Antigravity 子进程只继承白名单环境变量。基础名单包�
 | `--loop` | 常驻，按各 provider 间隔读取；单实例 |
 | `--print` | 按已缓存名单或本机配置打印归一化 JSON，不联网读取名单或推送。Claude 在间隔内使用缓存，到期后采集并写缓存 |
 | `--force` | 搭配 `--once` / `--print`，跳过 Claude 间隔 |
-| `--no-push` | 搭配 `--once` / `--loop`，只拉取名单和更新本机缓存，不推送观测 |
+| `--no-push` | 搭配 `--once` / `--loop`，只拉取名单和更新本机缓存，不登记本机账号，也不推送观测 |
 | `--pair` | 从标准输入读配对码 |
 | `--is-running` | loop 在运行则退出码 0，否则 1 |
 
