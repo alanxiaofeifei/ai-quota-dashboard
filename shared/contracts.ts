@@ -1,16 +1,18 @@
+import type { CollectorCard, ResetCredits } from './collector';
 export type Unit = 'percent' | 'credits' | 'CNY' | 'USD' | 'tokens' | 'requests';
-export type Source = 'api' | 'manual' | 'extension';
+export type Source = 'api' | 'manual' | 'extension' | 'collector';
 export type ErrorCode = 'unauthorized' | 'rate_limited' | 'upstream_error' | 'invalid_response' | 'timeout' | 'wrong_key_type';
 export interface QuotaItem {
  id: string; label: string; amount: number | string | null; unit: Unit;
  resetAt: string | null; limit?: number | string | null; used?: number | string | null;
+ state?: 'disabled' | 'unknown';
 }
 export interface Snapshot {accountLabel?:string;items: QuotaItem[]; source: Source; observedAt: string; fetchedAt: string; staleAfter: number; facts: Facts}
-export interface Facts {accountLabel?:string;available?: boolean | null; freeTier?: boolean | null; keyUnlimited?: boolean; limitReset?: 'daily' | 'weekly' | 'monthly' | null}
+export interface Facts {accountLabel?:string;available?: boolean | null; freeTier?: boolean | null; keyUnlimited?: boolean; limitReset?: 'daily' | 'weekly' | 'monthly' | null; source?: 'collector'; plan?: string | null; resetCredits?: ResetCredits | null}
 export interface CredentialStatus {configured: boolean; lastCheckAt: number | null; lastCheckStatus: string; lastErrorCode: ErrorCode | null}
 export interface Provider {
  id: string; type: string; label: string; accountLabel?:string; usageUrl?:string; source: Source; region: string; nextAllowedFetch: number;
- credentialSlots?: string[]; credential: CredentialStatus; snapshot: Snapshot | null;
+ credentialSlots?: string[]; credential: CredentialStatus; snapshot: Snapshot | null; collector?: CollectorCard;
 }
 export type CardState = 'healthy' | 'warning' | 'reset_due' | 'stale' | 'error_with_cache' | 'error' | 'unconfigured';
 export const staleDefaults = {api: 3600, extension: 900, manual: 86400};
@@ -18,7 +20,7 @@ export function isStale(snapshot: Snapshot | null, now = Date.now()): boolean {
  return !snapshot || now - Date.parse(snapshot.observedAt) > snapshot.staleAfter * 1000;
 }
 export function cardState(p: Provider, now = Date.now()): CardState {
- if (p.credential.lastErrorCode) return p.snapshot ? 'error_with_cache' : 'error';
+ if (p.credential.lastErrorCode || p.collector?.error) return p.snapshot ? 'error_with_cache' : 'error';
  if (!p.snapshot || (p.source==='api' && !p.credential.configured) || !p.snapshot.items.some(i=>i.amount!==null)) return 'unconfigured';
  if (p.snapshot.items.some(i => i.resetAt !== null && Date.parse(i.resetAt) <= now)) return 'reset_due';
  if (isStale(p.snapshot, now)) return 'stale';

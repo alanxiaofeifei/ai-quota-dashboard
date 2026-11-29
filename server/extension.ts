@@ -5,13 +5,17 @@ import { InputError, object, only } from '../shared/contracts';
 import { defaultSources, parseDefaultInterval, parseIngest, parseSource, type Device, type SyncSource, type SyncStatus } from '../shared/extension';
 import { base64, boundedText } from './security';
 import { overview, snapshotStatement } from './db';
+import { ingestCollect } from './collector';
+import { collectorTargets, resetCreditView } from '../shared/collector';
+import type { Provider } from '../shared/contracts';
 import { json } from './api';
 export async function hashToken(token:string){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token))),b=>b.toString(16).padStart(2,'0')).join('')}
 export function constantEqual(a:string,b:string){let diff=a.length^b.length;for(let i=0;i<64;i++)diff|=(a.charCodeAt(i)||0)^(b.charCodeAt(i)||0);return diff===0}
 const extensionOrigin=(origin:string|null)=>!!origin&&/^chrome-extension:\/\/[a-p]{32}$/.test(origin);
 export function extCors(request:Request,response:Response){const r=new Response(response.body,response);const origin=request.headers.get('Origin');if(extensionOrigin(origin)){r.headers.set('Access-Control-Allow-Origin',origin!);r.headers.set('Vary','Origin');r.headers.set('Access-Control-Allow-Headers','Authorization, Content-Type');r.headers.set('Access-Control-Allow-Methods','GET, POST, OPTIONS')}return r}
 export async function syncConfig(db:D1Database){
- const providers=await overview(db);const defaults=defaultSources(providers);
+ // Collector cards are fed by the collector only; no browser sources are attached automatically.
+ const providers=await overview(db);const defaults=defaultSources(providers.filter(p=>!p.collector));
  const setting=await db.prepare("SELECT value FROM meta WHERE key='extension_default_interval'").first<{value:string}>();
  const defaultIntervalMinutes=setting?parseDefaultInterval(Number(setting.value)):60;
  if(defaults.length)await db.batch(defaults.map(s=>db.prepare('INSERT OR IGNORE INTO extension_sources(id,config_json,updated_at) VALUES(?,?,?)').bind(s.id,JSON.stringify(s),Date.now())));
@@ -22,7 +26,8 @@ export async function syncConfig(db:D1Database){
  if(preset){s.parser=preset.parser;s.enabled=true;upgrades.push(db.prepare('UPDATE extension_sources SET config_json=?,updated_at=? WHERE id=?').bind(JSON.stringify(s),Date.now(),s.id))}
  }if(upgrades.length)await db.batch(upgrades);
  const sources=(await db.prepare('SELECT config_json FROM extension_sources ORDER BY id').all<{config_json:string}>()).results.map(r=>JSON.parse(r.config_json) as SyncSource).map(s=>s.useDefaultInterval?{...s,intervalMinutes:defaultIntervalMinutes}:s);
- const devices=(await db.prepare('SELECT id,name,created_at,last_seen,revoked_at FROM devices ORDER BY created_at').all<{id:string;name:string;created_at:number;last_seen:number|null;revoked_at:number|null}>()).results.map(r=>({id:r.id,name:r.name,createdAt:r.created_at,lastSeen:r.last_seen,revokedAt:r.revoked_at}));
+ const collectors=new Set((await db.prepare("SELECT key FROM meta WHERE key LIKE 'collector_device:%'").all<{key:string}>()).results.map(r=>r.key.slice('collector_device:'.length)));
+ const devices=(await db.prepare('SELECT id,name,created_at,last_seen,revoked_at FROM devices ORDER BY created_at').all<{id:string;name:string;created_at:number;last_seen:number|null;revoked_at:number|null}>()).results.map(r=>({id:r.id,name:r.name,createdAt:r.created_at,lastSeen:r.last_seen,revokedAt:r.revoked_at,...(collectors.has(r.id)?{collector:true}:{})}));
  const statuses=(await db.prepare('SELECT * FROM extension_status').all<{source_id:string;device_id:string|null;status:SyncStatus['status'];observed_at:string;last_success:string|null}>()).results.map(r=>({sourceId:r.source_id,deviceId:r.device_id,status:r.status,observedAt:r.observed_at,lastSuccess:r.last_success}));
  return {sources,defaultIntervalMinutes,devices:devices as Device[],statuses};
 }
@@ -50,7 +55,7 @@ async function saveSources(db:D1Database,value:unknown,interval?:unknown){
  return json({saved:true});
 }
 export async function operatorExtension(request:Request,env:Env,body?:Record<string,unknown>){
- if(request.method==='GET')return json(env.AUTH_MODE==='demo'?{sources:defaultSources((await import('./demo')).demoProviders()).map(s=>({...s,enabled:false})),defaultIntervalMinutes:60,devices:[],statuses:[]}:await syncConfig(env.DB));
+ if(request.method==='GET')return json(env.AUTH_MODE==='demo'?{sources:defaultSources((await import('./demo')).demoProviders().filter(p=>!p.collector)).map(s=>({...s,enabled:false})),defaultIntervalMinutes:60,devices:[],statuses:[]}:await syncConfig(env.DB));
  if(env.AUTH_MODE==='demo')return json({error:'demo_read_only'},403);
  const b=body!;
  if(b.action==='pair'){
@@ -69,7 +74,7 @@ async function addPage(db:D1Database,value:unknown){
  const page=matchPreset(b.url);if(!page)throw new InputError('invalid_source_url');
  const config=await syncConfig(db);if(config.sources.some(s=>samePage(s.url,b.url as string)))throw new InputError('source_exists',409);
  const providers=await overview(db),accountLabel=b.accountLabel.trim(),region=page.id.endsWith('intl')?(page.type==='siliconflow'?'com':'ai'):'cn';
- const existing=providers.filter(p=>p.type===page.type&&p.accountLabel===accountLabel&&p.region===region);
+ const existing=providers.filter(p=>!p.collector&&p.type===page.type&&p.accountLabel===accountLabel&&p.region===region);
  if(existing.length>1)throw new InputError('account_mismatch');
  if(existing[0]&&config.sources.some(s=>s.providerId===existing[0].id&&page.type==='gemini'&&accountIndex(s.url)!==accountIndex(b.url as string)))throw new InputError('account_mismatch');
  const id=existing[0]?.id??crypto.randomUUID(),now=Date.now();
@@ -99,6 +104,7 @@ export async function handleExtension(request:Request,env:Env):Promise<Response>
  only(b,[]);await env.DB.prepare('UPDATE devices SET last_seen=? WHERE id=?').bind(now,device.id).run();return json({ok:true});
  }
  if(path==='/api/ext/config'){if(b.addPage!==undefined){only(b,['addPage']);return addPage(env.DB,b.addPage)}only(b,['sources','defaultIntervalMinutes']);return saveSources(env.DB,b.sources,b.defaultIntervalMinutes)}
+ if(path==='/api/ext/collect')return json(await ingestCollect(env.DB,device.id,b,now));
  if(path==='/api/ext/ingest'){
  const ingest=parseIngest(b,now),config=await syncConfig(env.DB),source=config.sources.find(s=>s.id===ingest.sourceId&&s.providerId===ingest.providerId&&s.enabled);
  if(!source)throw new InputError('invalid_source');
@@ -123,11 +129,21 @@ export async function extensionSummary(db:D1Database,now=Date.now()){
  return {providers:providers.sort((a,b)=>a.type.localeCompare(b.type)||(a.accountLabel??'默认账户').localeCompare(b.accountLabel??'默认账户')).map(p=>{
  const sources=config.sources.filter(s=>s.providerId===p.id&&s.enabled);
  const statuses=sources.map(s=>config.statuses.find(st=>st.sourceId===s.id));
- const offline=sources.length>0&&!config.devices.some(d=>d.revokedAt===null&&now-(d.lastSeen??d.createdAt)<=Math.min(...sources.map(s=>s.intervalMinutes))*120000);
+ const offline=sources.length>0&&!config.devices.some(d=>!d.collector&&d.revokedAt===null&&now-(d.lastSeen??d.createdAt)<=Math.min(...sources.map(s=>s.intervalMinutes))*120000);
  const stale=!p.snapshot||now-Date.parse(p.snapshot.observedAt)>(sources.length?Math.min(...sources.map(s=>s.intervalMinutes))*120000:p.snapshot.staleAfter*1000)||statuses.some(st=>st&&!st.lastSuccess)||p.snapshot?.source==='extension'&&sources.length>0&&!statuses.some(st=>st?.lastSuccess);
- const status=statuses.some(s=>s?.status==='login_required')?'login_required':statuses.some(s=>s?.status==='layout_changed')?'layout_changed':p.credential.lastErrorCode||statuses.some(s=>s&&s.status!=='ok')?'error':offline?'offline':stale?'stale':'ok';
+ const failed=p.collector?.error??null;
+ const status=failed==='login_required'||statuses.some(s=>s?.status==='login_required')?'login_required':failed?'error':statuses.some(s=>s?.status==='layout_changed')?'layout_changed':p.credential.lastErrorCode||statuses.some(s=>s&&s.status!=='ok')?'error':offline?'offline':stale?'stale':'ok';
  const primary=p.snapshot?.items[0];
- const reason=statuses.find(s=>s&&s.status!=='ok')?.status??(p.type==='openrouter'&&primary?.amount==null?'management_key_required':!sources.length&&config.sources.some(s=>s.providerId===p.id)?'disabled':!p.snapshot?'not_synced':null);
- return {id:p.id,name:p.label,providerType:p.type,accountLabel:p.accountLabel??'默认账户',source:p.snapshot?.source??null,reason,usageUrl:p.usageUrl??officialUrl(p.type,p.region),primary:primary?{value:primary.amount,unit:primary.unit}:null,reset_at:primary?.resetAt??p.snapshot?.items.find(i=>i.resetAt)?.resetAt??null,last_sync_at:p.snapshot?.observedAt??null,status};
+ const reason=failed??statuses.find(s=>s&&s.status!=='ok')?.status??(p.type==='openrouter'&&primary?.amount==null?'management_key_required':!sources.length&&config.sources.some(s=>s.providerId===p.id)?'disabled':!p.snapshot?'not_synced':null);
+ return {id:p.id,name:p.label,providerType:p.type,accountLabel:p.accountLabel??'默认账户',source:p.snapshot?.source??null,reason,usageUrl:p.usageUrl??officialUrl(p.type,p.region),primary:primary?{value:primary.amount,unit:primary.unit}:null,reset_at:primary?.resetAt??p.snapshot?.items.find(i=>i.resetAt)?.resetAt??null,last_sync_at:p.snapshot?.observedAt??null,status,...collectorSummary(p,now)};
  })};
+}
+
+// Windows and reset credits of collector-fed snapshots, field by field (no ids of credits, no tokens).
+function collectorSummary(p:Provider,now:number){
+ if(!p.collector||p.snapshot?.source!=='collector')return {};
+ const table=Object.entries(collectorTargets[p.collector.provider].windows),credits=p.snapshot.facts.resetCredits;
+ const windows=p.snapshot.items.flatMap(i=>{const found=table.find(([,w])=>w.item===i.id);return found?[{id:found[0],label:found[1].label,remainingPercent:i.amount===null?null:Number(i.amount),resetsAt:i.resetAt,state:i.state??'ok',needsConfirmation:i.resetAt!==null&&Date.parse(i.resetAt)<=now}]:[]});
+ const view=credits?resetCreditView(credits,now):null;
+ return {plan:p.snapshot.facts.plan??null,windows,resetCredits:view?{availableCount:view.availableCount,nextExpiresAt:view.nextExpiresAt,expiringSoon:view.expiringSoon,credits:view.credits.map(c=>({title:c.title,status:c.status,grantedAt:c.grantedAt,expiresAt:c.expiresAt}))}:null};
 }

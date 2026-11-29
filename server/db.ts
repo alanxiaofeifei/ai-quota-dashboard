@@ -16,7 +16,9 @@ export async function overview(db: D1Database): Promise<Provider[]> {
  const page=pages.find(x=>x.provider_id===r.id);const pageSnapshot:Snapshot|null=page?JSON.parse(page.snapshot_json):null;
  const usePage=!!pageSnapshot&&(!apiSnapshot||apiSnapshot.items[0]?.amount==null);
  const snapshot=usePage?{...pageSnapshot!,facts:{...(apiSnapshot?.facts??{}),...pageSnapshot!.facts},items:[...pageSnapshot!.items,...(apiSnapshot?.items.filter(i=>!pageSnapshot!.items.some(pageItem=>pageItem.id===i.id))??[])]}:apiSnapshot;
- return {id:r.id,accountLabel:config.accountLabel??'默认账户',usageUrl:config.usageUrl??officialUrl(r.provider_type,config.region??'cn'),type:r.provider_type,label:r.label,source:snapshot?.source??r.source_mode,region:JSON.parse(r.config_json).region??'cn',nextAllowedFetch:r.next_allowed_fetch_ms,
+ // A collector failure only matters while no newer snapshot has replaced it.
+ const collector=config.collector?{...config.collector,error:config.collector.error&&(!snapshot||config.collector.attemptAt>=snapshot.observedAt)?config.collector.error:null}:undefined;
+ return {...(collector?{collector}:{}),id:r.id,accountLabel:config.accountLabel??'默认账户',usageUrl:config.usageUrl??officialUrl(r.provider_type,config.region??'cn'),type:r.provider_type,label:r.label,source:snapshot?.source??r.source_mode,region:JSON.parse(r.config_json).region??'cn',nextAllowedFetch:r.next_allowed_fetch_ms,
  credentialSlots:slots.map(c=>c.slot),credential:{configured:slots.length>0,lastCheckAt:c?.last_check_at??null,lastCheckStatus:c?.last_check_status??'unverified',lastErrorCode:c?.last_error_code??null},
  snapshot};
  });
