@@ -68,7 +68,8 @@ export function App() {
      const itemId=a.window && (p.collector?collectorTargets[p.collector.provider].windows[a.window]?.item:a.window);
      const item=itemId?p.snapshot?.items.find(i=>i.id===itemId&&i.unit==='percent'):undefined;
      const window=windowLabel(p,a)??(expiry?text.resetCreditsLabel:locale==='en'?'Account status':'账户状态');
-     const value=item?.state==='disabled'?text.windowDisabled:item?.amount==null?text.unknown:
+     const credits=expiry?creditView(p):null;
+     const value=credits?`${credits.availableCount} ${text.creditsAvailable}`:item?.state==='disabled'?text.windowDisabled:item?.amount==null?text.unknown:
       Number(item.amount)===0?(locale==='en'?'Allowance exhausted':'额度已用尽'):`${text.remaining} ${amount(item,locale)}`;
      return <li key={a.id} data-severity={a.severity}>
       <div className="attention-account"><strong>{p.label}</strong><span className="attention-severity">{severityLabel(a)}</span></div>

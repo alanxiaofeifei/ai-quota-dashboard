@@ -97,6 +97,8 @@ try {
  await page.click('.filters button:nth-child(2)');assert.equal(await page.$$eval('.card',cards=>cards.length),8);checks.push('attention filter shows eight attention cards');
  await page.click('.filters button:first-child');
  assert.match(await page.$eval('.attention-panel',el=>el.textContent),/需要关注.*额度已用尽.*重置券即将过期/);
+ const creditMetric=()=>page.$$eval('.attention-message',rows=>rows.map(r=>r.textContent).find(t=>/^(重置券|Reset credits)/.test(t)));
+ assert.match(await creditMetric(),/^重置券\d+ 张可用$/);
  assert.deepEqual(await page.$$eval('.attention-panel li',rows=>rows.map(r=>r.dataset.severity)),['critical','critical','warning','warning']);
  assert.equal(await page.$$eval('.windows li',els=>els.length),6);
  assert.equal(await page.$$eval('.card .quota-alert-badge[data-severity=critical]',els=>els.length),2);
@@ -104,6 +106,7 @@ try {
  await (await page.waitForSelector('.card.warning .reset-credits, .card .reset-credits')).scrollIntoView();
  await page.click('.filters button:first-child');
  await page.click('[aria-label="Switch to English"]');assert.equal(await page.$eval('h1',el=>el.textContent),'Every allowance, in view.');await page.reload({waitUntil:'networkidle0'});assert.equal(await page.$eval('html',el=>el.lang),'en');checks.push('English toggle persists');
+ assert.match(await creditMetric(),/^Reset credits\d+ available$/);checks.push('reset-credit attention row shows the available count in Chinese and English');
  await page.click('[aria-label="Switch to light"]');await page.reload({waitUntil:'networkidle0'});assert.equal(await page.$eval('html',el=>el.dataset.theme),'light');checks.push('light theme persists');
  await page.click('.intro-actions .primary');await page.waitForSelector('dialog[open]');assert.equal(await page.$eval('input[type=password]',el=>el.autocomplete),'new-password');await page.type('input[type=password]','SYNTHETIC_BROWSER_ONLY');
  await page.click('dialog .full');await page.waitForSelector('dialog .alert');assert.equal(await page.$eval('input[type=password]',el=>el.value),'');assert.match(await page.$eval('dialog .alert',el=>el.textContent),/Demo mode/);checks.push('demo key test rejected and input cleared');

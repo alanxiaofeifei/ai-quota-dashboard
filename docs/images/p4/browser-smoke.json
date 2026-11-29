@@ -6,6 +6,7 @@
     "attention filter shows eight attention cards",
     "collector windows, severity order, reset credits and card badges render",
     "English toggle persists",
+    "reset-credit attention row shows the available count in Chinese and English",
     "light theme persists",
     "demo key test rejected and input cleared",
     "Escape closes dialog",
