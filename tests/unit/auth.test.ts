@@ -78,6 +78,10 @@ describe('Access collector Settings and private identity',()=>{
    expect((await worker.fetch(new Request(origin+path,{headers:{Authorization:`Bearer ${bearer}`}}),env)).status).toBe(401);
   }
   expect((await owner('/api/ext/collector-accounts')).status).toBe(401);
+  expect((await worker.fetch(new Request(origin+'/api/ext/collector-accounts',{method:'POST',headers:{'Cf-Access-Jwt-Assertion':jwt,'Content-Type':'application/json'},body:'{"accounts":[]}'}),env)).status).toBe(401);
+  expect((await device('collector-accounts',{accounts:[]},'https://elsewhere.invalid')).status).toBe(403);
+  expect((await worker.fetch(new Request(origin+'/api/ext/collector-accounts',{method:'POST',headers:{Authorization:`Bearer ${bearer}`,'Content-Type':'text/plain'},body:'{"accounts":[]}'}),env)).status).toBe(415);
+  expect(await (await device('collector-accounts',{accounts:[]})).json()).toEqual({configured:false,accounts:[],results:[]});
   const first={action:'add',provider:'antigravity',label:'Synthetic personal',home:'~/.agy-personal'};
   const second={...first,label:'Synthetic work',home:'/home/synthetic/.agy-work'};
   expect((await owner(settings,first,'https://elsewhere.invalid')).status).toBe(403);
@@ -120,6 +124,19 @@ describe('Access collector Settings and private identity',()=>{
   expect((await env.DB.prepare('SELECT observed_at FROM snapshots WHERE provider_id=?').bind(id).first())?.observed_at).toBe(at);
   expect((await env.DB.prepare('SELECT removed_at FROM collector_accounts WHERE id=?').bind(id).first())?.removed_at).toEqual(expect.any(Number));
   expect((await device('collect',observation)).status).toBe(422);
+  // The collector's seed leaves the removed label removed; a Settings re-add restores it.
+  const seeded=await device('collector-accounts',{accounts:[{provider:first.provider,label:first.label,home:first.home}]});
+  const seededText=await seeded.text();
+  expect(JSON.parse(seededText).results).toEqual([{provider:first.provider,label:first.label,result:'removed'}]);
+  expect(seededText).not.toMatch(/accountEmail|second@example.com/);
+  const restored=await owner(settings,{action:'add',provider:first.provider,label:first.label});
+  expect(restored.status).toBe(200);
+  expect(await restored.json()).toEqual({id,home:first.home,restored:true});
+  expect((await (await owner(settings)).json<{accounts:Record<string,unknown>[]}>()).accounts.find(row=>row.id===id)).toMatchObject({enabled:true,home:first.home,accountEmail:address});
+  const restoredRoster=await (await device('collector-accounts')).text();
+  expect(JSON.parse(restoredRoster).accounts.find((row:{id:string})=>row.id===id)).toEqual({id,provider:first.provider,label:first.label,home:first.home,enabled:true});
+  expect(restoredRoster).not.toMatch(/accountEmail|second@example.com/);
+  expect(await (await device('summary')).text()).not.toMatch(/accountEmail|second@example.com/);
   await env.DB.prepare("UPDATE auth_rate SET hits=60 WHERE id='operator:collector-accounts'").run();
   expect((await owner(settings,{action:'enable',id})).status).toBe(429);
  });
