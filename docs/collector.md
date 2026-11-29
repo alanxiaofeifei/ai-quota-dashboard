@@ -14,6 +14,8 @@
 
 采集器只运行这些命令，**不读取** 任何 CLI 的登录文件、Cookie 或令牌，也不调用其他接口。两条命令都不发起模型推理。请先分别完成 `codex` 和 `agy` 的登录。
 
+子进程只拿到一份最小环境变量，采集器自身环境里的 API 密钥、平台凭据和 `NODE_OPTIONS`、`LD_*` 等不会传入：`PATH HOME USER LOGNAME SHELL LANG LANGUAGE LC_ALL LC_CTYPE LC_MESSAGES TZ TERM TMPDIR`、`XDG_{CONFIG,DATA,STATE,CACHE}_HOME XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS`、代理变量（`HTTP(S)_PROXY NO_PROXY ALL_PROXY` 及小写）、`SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS`；`codex` 另加 `CODEX_HOME`。
+
 ## 安装与配对
 
 1. 取得本仓库代码（只需 `collector/` 目录，无需 `npm ci`）。
@@ -24,7 +26,7 @@
    read -rs CODE && printf '%s' "$CODE" | node collector/collect.mjs --pair; unset CODE
    ```
 
-   令牌写入权限 0600 的文件，看板地址写入配置。命令不打印令牌。配对码相当于设备密码，不要放进命令参数、Shell 历史、日志或聊天。
+   令牌写入权限 0600 的文件，看板地址写入配置。命令不打印令牌。每次配对都写一个 **新的** 令牌文件（`device-token.<随机后缀>`），再一次性原子替换配置中的地址和令牌路径：正在运行的 loop 继续用旧地址配旧令牌，中途失败则原配置不变。重启 loop 后删除命令提示的旧令牌文件，并在看板撤销旧设备。配对码相当于设备密码，不要放进命令参数、Shell 历史、日志或聊天。
 
 4. 先在本机检查读数（不推送），再推送一次：
 
@@ -55,7 +57,7 @@
 ```
 
 - `dashboardUrl` 与 `tokenFile` 必须同时出现或同时省略（省略时只写本机缓存）。仅接受 HTTPS（本机调试允许 `http://localhost`）。
-- `tokenFile` 相对路径以配置文件所在目录为基准。文件只要对组或其他用户可读写（`mode & 077`）就拒绝使用。
+- `tokenFile` 相对路径以配置文件所在目录为基准。文件只要对组或其他用户可读写（`mode & 077`）、属于其他用户、是符号链接或不是普通文件就拒绝使用。
 - `intervals` 单位为分钟。超出允许范围、出现未知键（包括把 `token` 直接写进配置）都会报错退出。
 - 某个 provider 不写账户即停用。`label` 是看板上的账户标签，请不要填邮箱等个人信息。
 - **改动 `label` 会在看板上建立一张新卡片**（卡片按 provider + 标签识别）。在看板上改「账户标签」只改显示名，不影响采集器匹配。
@@ -83,7 +85,7 @@ mkdir -p ~/agy-work && HOME=~/agy-work agy   # 在其中完成该账户的登录
 | `--pair` | 从标准输入读配对码 |
 | `--is-running` | loop 在运行则退出码 0，否则 1 |
 
-后台运行（`setsid nohup`，日志写到状态目录的 `collector.log`，超过 5 MiB 在下次启动时轮转一份）：
+后台运行（`setsid nohup`，日志写到状态目录的 `collector.log`，超过 5 MiB 在下次启动时轮转一份；已有日志会收紧到 0600，日志是符号链接或不属于当前用户时拒绝启动）：
 
 ```sh
 collector/run-loop.sh          # 启动
@@ -100,7 +102,7 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
 
 使用非默认配置路径时，在 crontab 里一并设置绝对路径的 `QUOTA_COLLECTOR_CONFIG`。
 
-单实例锁是 Linux 抽象命名空间套接字（按状态目录区分），进程退出或被杀后由内核释放，不会留下陈旧锁；`collector.pid` 仅用于方便停止。收到 SIGTERM / SIGINT 会结束正在运行的子进程组后退出。日志只含时间、事件、provider、账户标签和固定错误码，不含令牌和上游原文。
+单实例锁是状态目录（0700）里的锁文件 `loop.lock.<pid>-<进程启动时间>-<启动 ID>-<随机>`：每个进程只创建自己的文件（`O_EXCL`），只有目录里没有其他存活进程的锁文件时才算持有。进程被杀或机器重启后，残留文件会被识别为失效并删除。`--is-running` 只读检查，不占锁。`collector.pid` 仅用于方便停止。缓存的每次读改写同样用 `cache.lock.*` 串行化，`--once` / `--print` 可以和 loop 同时运行。收到 SIGTERM / SIGINT 会结束正在运行的子进程组后退出。日志只含时间、事件、provider、账户标签和固定错误码，不含令牌和上游原文。
 
 ## 归一化数据格式
 
@@ -114,10 +116,11 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
   "plan": "pro",                  // 可省略
   "windows": [
     { "id": "weekly", "label": "周额度", "remainingPercent": 41,
-      "resetsAt": "2030-01-06T00:00:00.000Z", "state": "ok" }   // ok | disabled | unknown
+      "resetsAt": "2030-01-06T00:00:00.000Z", "state": "ok" }   // 推送时：ok | disabled | unknown
   ],
   "resetCredits": {               // 可省略
     "availableCount": 1,
+    "moreExpiries": ["…", null],  // 可省略：明细 20 条之外的可用券过期时间，最多 200
     "credits": [ { "title": "…", "status": "available", "grantedAt": "…", "expiresAt": "…" } ]
   }
 }
@@ -127,9 +130,10 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
 
 真值规则：
 
-- `state` 为 `ok` 时才有数值；`disabled` 和 `unknown` 的 `remainingPercent` 一定是 `null`，不会变成 0 或 100。
-- Antigravity 缺少某一行或数值无法识别时，该窗口记为 `unknown`（本次观测中显示「本次未读到」，不沿用旧数值冒充新读数）；没有任何可识别窗口时整次记为失败，保留上次成功值。
-- 重置券只保留标题、状态、发放与过期时间；券 id、描述、账户 id 在解析时丢弃。最多 20 条，可用且最先过期的优先保留。`expiresAt: null` 表示接口未给出过期时间。
+- 推送的数据里 `state` 为 `ok` 时才有数值；`disabled` 和 `unknown` 的 `remainingPercent` 一定是 `null`，不会变成 0 或 100。`disabled` 窗口也没有重置时间。
+- 本次读不到（`unknown`）或缺失的窗口：本机缓存和看板沿用上一次读到的值，标为 `state: "stale"` 并带该值 **原本的** `observedAt`，卡片和摘要状态为过期。超过 8 天的旧值不再沿用。明确 `disabled` 的窗口保持空值。`stale` 只出现在缓存、看板和摘要中，推送时按 `unknown` 发送，服务端拒绝接收 `stale`。
+- Antigravity 缺少某一行或数值无法识别时，该窗口记为 `unknown`（没有旧值可沿用时显示「本次未读到」）；没有任何可识别窗口时整次记为失败，保留上次成功值。不存在的日历日期（如 2 月 30 日）不会被当作重置时间。
+- 重置券只保留标题、状态、发放与过期时间；券 id、描述、账户 id 在解析时丢弃。先剔除已过期的券并算出张数和最近过期时间，再截到 20 条明细（可用且最先过期的优先）；其余可用券只保留过期时间（`moreExpiries`），张数仍能随时间递减。`expiresAt: null` 表示不过期。接口没给明细或过期时间无法识别时，那部分张数没有过期依据：看板显示「部分无过期明细，待确认」，摘要带 `incomplete: true`。
 - Codex 的付费 `credits` 余额不在本格式内，也不会与百分比换算。
 
 ## 本机缓存
@@ -141,25 +145,26 @@ kill -TERM "$(cat ~/.local/state/quota-collector/collector.pid)"   # 停止
   "provider": "codex", "account": "默认账户",
   "observation": { /* 最后一次成功读数，没有成功过则为 null */ },
   "observedAt": "…", "fetchedAt": "…", "lastAttemptAt": "…",
-  "lastError": { "code": "timeout", "at": "…" },   // 成功后清为 null
+  "lastError": { "code": "timeout", "at": "…" },   // at 是失败的观测时间（写入时间见 lastAttemptAt）；之后成功则清为 null
   "pushed": { "origin": "…", "observedAt": "…", "errorAt": "…" }
 } ] }
 ```
 
-读取缓存的程序必须结合 `observedAt`、`lastError` 和各窗口 `resetsAt` 判断新鲜度：过期或已过重置时间的数值需要重新确认。
+缓存条目只向前走：较旧的观测或失败不会覆盖较新的（存下的时间若来自未来，例如时钟回拨，则不阻挡）。读取缓存的程序必须结合 `observedAt`、`lastError`、各窗口的 `state`（`stale` 带自己的 `observedAt`）和 `resetsAt` 判断新鲜度：过期、沿用或已过重置时间的数值需要重新确认。
 
 ## 推送与离线
 
 - `Authorization: Bearer <设备令牌>`，JSON 不超过 32 KiB，不跟随重定向（返回重定向通常说明 Access Bypass 未配置，日志记 `redirected`）。
 - 网络错误或 5xx：退避 1 秒、5 秒各重试一次，仍失败则保留缓存、下一周期再发。离线期间只补发最后一次成功读数（带 **原始观测时间**）和更新的失败状态。
-- 429：遵守 `Retry-After`；不超过 60 秒就地等待，否则推迟后续推送。
+- 429：遵守 `Retry-After`；不超过 60 秒就地等待，否则推迟后续推送到该时间（超过一小时也不缩短；loop 运行期间有效）。
+- 日志里的代码只取看板已知的错误码，其他回复一律记为 `http_<状态码>`。
 - 409（早于看板已有记录）、其他 4xx：记录代码，不反复重发。401 / 403：检查令牌是否被撤销。
 
 ## 看板行为
 
 - 每个 provider + 账户自动建立一张专用卡片（Codex 归入 `chatgpt` 类型，Antigravity 为 `antigravity` 类型，Claude 归入 `claude`），来源标记「采集器」。**不会接管** 已有的手动或扩展卡片，浏览器扩展也不会自动给采集器卡片添加来源。最多 16 张。
 - 过期阈值固定：Codex / Antigravity 30 分钟，Claude 2 小时。
-- 采集失败时保留上次成功数值并显示原因。早于现有记录的观测返回 409；若手动给采集器卡片添加了扩展来源，较旧的页面读数同样不会覆盖较新的采集值（较新的会覆盖，直到下一次采集）。
+- 采集失败时保留上次成功数值并显示原因。早于现有记录的观测返回 409；若手动给采集器卡片添加了扩展来源，较旧的页面读数返回 409、不记为同步成功（较新的会覆盖，直到下一次采集）。采集值仍在显示时，摘要按采集器的过期阈值判断，不受扩展来源间隔影响。
 - 任一可用重置券在 72 小时内过期（含）时，卡片显示「重置券即将过期」并进入顶部「需要关注」；已过期的券不计入张数。
 
 ## 故障排除

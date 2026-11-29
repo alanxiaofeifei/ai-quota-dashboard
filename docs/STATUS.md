@@ -9,6 +9,10 @@
 - 界面：采集器卡片多窗口、套餐、重置券行、72 小时「重置券即将过期」徽标与顶部「需要关注」；demo 增加两张合成卡片。
 - `collector/` 加入 source-manifest `functionalRoots` 与个人镜像同步。
 
+## 独立审查修复（2026-11-29，同一分支，仍未推送）
+
+Codex 独立审查的 14 项已处理：配对令牌与地址绑定、缓存跨进程加锁、卡片上限与失败写入的并发条件、扩展旧读数 409、部分读数沿用旧值并标记过期、重置券截断前计数与「明细不全」、CLI 最小环境、日志错误码白名单、令牌 / 日志文件检查、状态目录锁文件、Retry-After 与失败观测时间、日期与停用窗口、公开仓中的部署标识。缓存格式仍为未发布的 `version: 1`（窗口增加 `stale` / `observedAt`）。浏览器扩展只改了 409 处理，版本号未变，需重新打包发布后才到用户端。
+
 ## 验证
 
 `npm ci`、`npm run typecheck`、`npm test`（含 `tests/collector/`）、`npm run build`、`npm run test:extension`、`npm run test:manifest`、`git diff --check` 通过；`scripts/smoke-browser.mjs` 对本地 demo 通过。本机以不推送配置运行过一次真实 `codex` / `agy` 读取（只核对结构，数值未入库）。未验证：对真实看板的推送、第二个 Antigravity 账户、cron 保活长时间运行。
@@ -25,7 +29,7 @@
 
 2026-11-21（Asia/Bangkok）。入口：[总单 #13](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/13)。#5–#11 由 [PR #14](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/14) 关闭（合并提交 `b58a28d`，CI 通过；模型选择见 PR 评论）。[#12](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/12) 只有 [托盘设计](tray-plan.md)，未实现。
 
-- 个人仓已用 `sync-personal.mjs` 同步（功能源码指纹 `2277e0b3…`）。D1 已应用 `0003_extension_accounts.sql`，应用前已备份。Worker `alanpersonal-quota` 版本 `9d4930a4-3142-417a-8efa-df9b58504d57` 已部署到 https://quota.alanzhu.dev。
+- 个人仓已用 `sync-personal.mjs` 同步（功能源码指纹 `2277e0b3…`）。D1 已应用 `0003_extension_accounts.sql`，应用前已备份。个人实例 Worker 已部署（实例名称、版本号和域名只记录在私有镜像仓的 `docs/PERSONAL.md`，不写入本公开仓）。
 - 线上检查：未登录访问 `/`、`/api/overview`、`/?pair=1` 会 302 到 Access 登录页；`/api/ext/summary`、`/api/ext/hello` 不带设备令牌返回 401。D1 数据行数和部署前一致。
 - 扩展：[Release v1.2.0](https://github.com/alanxiaofeifei/ai-quota-dashboard/releases/tag/v1.2.0)，ZIP SHA-256 `b691919dffe2848aa3e9c4be4732a1198beab96396cc6d0a0720d7bf506985ae`。
 - 待验收：各家真实登录页面的 DOM 和数值、两个 Google 账号，以及 OpenRouter 是否改用 Management Key 或页面预设，都要等 Alan 实测。生产数据显示：OpenRouter 目前只存了普通 Key；GLM 和 Gemini 的旧来源是关闭状态、也没有教过读取位置。v1.2 的预设需要 Alan 在扩展里重新添加或启用来源，并授权访问对应网站。
@@ -56,7 +60,7 @@ source-manifest 本地验证显式使用 `--worktree`，默认发布模式继续
 
 ## 待 Alan / 集成者验收
 
-- 已完成提交与合并（`b58a28d`）、个人实例部署和扩展发布。[PR #14](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/14) · [个人实例](https://quota.alanzhu.dev) · [Release v1.2.0](https://github.com/alanxiaofeifei/ai-quota-dashboard/releases/tag/v1.2.0)
+- 已完成提交与合并（`b58a28d`）、个人实例部署和扩展发布。[PR #14](https://github.com/alanxiaofeifei/ai-quota-dashboard/pull/14) · [Release v1.2.0](https://github.com/alanxiaofeifei/ai-quota-dashboard/releases/tag/v1.2.0)
 - 待 Alan 按[中文教程](extension-guide.zh.md)安装 v1.2.0 并配对，在各服务商的真实官方登录页实测预设、读数及两个 Google 账号的绑定。[验收 #13](https://github.com/alanxiaofeifei/ai-quota-dashboard/issues/13)
   - 核对 OpenRouter、GLM、Coding Plan、ChatGPT/Codex、Claude、AI Studio、DeepSeek、Kimi、xAI、火山、阿里云 / 百炼及 SiliconFlow 的标签与布局。合成夹具只验证明确标签和数值契约。
   - 核对两个 Google 账号的 URL 序号、标签及实际登录账号。其他平台共享相同 URL 的不同账号可使用独立 Chrome 配置文件，或关闭自动读取、逐账号手动获取。若要分别保留 ChatGPT 和 Codex 的读数，使用两张绑定各自来源的卡片。预计重置时间到达后仍需重新确认。
